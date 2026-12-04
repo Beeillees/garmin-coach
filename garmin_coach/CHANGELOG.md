@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.1
+- StepMill-Stockwerke: Im Profil Treppensteigen zählt die Uhr übers Barometer 1–3 Stockwerke, damit galt
+  die Einheit als „schon eingetragen“ und wurde übersprungen (04.12.2026: 1 statt 270). Ein Connect-Wert
+  unter 10 % unserer Zahl gilt jetzt als Rauschen und wird überschrieben, von Hand eingetragene bleiben.
+
 ## 0.13.0
 - **StepMill-Stockwerke in Garmin Connect**: Brunos Connect-IQ-App „StepMill“ zählt Stockwerke über die
   Uhrschritte und schreibt sie als Entwicklerfeld `stockwerke` in die FIT-Datei; Garmins eigenes Feld

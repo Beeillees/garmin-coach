@@ -8,7 +8,9 @@ eingetragen; dieses Modul macht das nach jeder FIT-Auswertung automatisch.
 
 Sicherheit:
 - Nur Einheiten der StepMill-App (FIT-Session mit `stockwerke` und `stufenhoehe_cm`).
-- Nur wenn Connect dort 0 oder nichts stehen hat, von Hand eingetragene Werte bleiben unberührt.
+- Nur wenn Connect dort nichts Echtes stehen hat: 0 oder Barometer-Rauschen (im Profil Treppensteigen
+  zählt die Uhr auf der StepMill 1–3 Stockwerke, 04.12.2026: 1). Als von Hand eingetragen gilt ein
+  Wert ab 10 % unserer Zahl, der bleibt unberührt.
 - Automatisch erst ab AUTO_AB: ältere Einheiten wurden mit doppelt gezählten Schritten aufgezeichnet
   (App-Version vor v07), die korrigiert man gezielt mit `set_floors(activity_id, stockwerke)`.
 - Jede Änderung landet in `stepmill_floors` (vorher/nachher), nichts wird zweimal versucht.
@@ -24,6 +26,12 @@ log = logging.getLogger("garmin_coach.stepmill")
 # v07 (richtige Kalibrierung: 2 Uhrschritte pro Stufe, 15,5 Stufen pro Stockwerk) ab 28.11.2026 13:05
 AUTO_AB = "2026-11-28T13:00"
 MAX_FLOORS = 2000
+RAUSCHEN = 0.1  # Connect-Wert unter 10 % unserer Zahl = Barometer-Rauschen, darf überschrieben werden
+
+
+def _echt(before, floors: int) -> bool:
+    """Steht in Connect schon ein echter (von Hand eingetragener) Wert?"""
+    return bool(before) and before >= RAUSCHEN * floors
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS stepmill_floors (
@@ -60,7 +68,7 @@ def write_floors(g, activity_id: int, floors: int, overwrite: bool = False) -> d
         raise ValueError(f"Stockwerke {floors!r} unplausibel (1–{MAX_FLOORS})")
     detail = g.get_activity(activity_id)
     before = _floors_of(detail)
-    if before and not overwrite:
+    if _echt(before, floors) and not overwrite:
         return {"status": "uebersprungen", "grund": "Connect hat schon Stockwerke", "vorher": before}
     summary = dict(detail.get("summaryDTO") or {})
     summary["floorsClimbed"] = floors
@@ -97,12 +105,13 @@ def pending(store) -> list[tuple[int, int]]:
         LEFT JOIN stepmill_floors f ON f.activity_id = s.activity_id
         WHERE json_extract(s.data, '$.stockwerke') IS NOT NULL
           AND json_extract(s.data, '$.stufenhoehe_cm') IS NOT NULL
-          AND COALESCE(json_extract(a.data, '$.floorsClimbed'), 0) = 0
+          AND COALESCE(json_extract(a.data, '$.floorsClimbed'), 0)
+              < ? * json_extract(s.data, '$.stockwerke')
           AND a.start_local >= ?
           AND f.activity_id IS NULL
         ORDER BY a.start_local
         """,
-        (AUTO_AB.replace("T", " "),),
+        (RAUSCHEN, AUTO_AB.replace("T", " ")),
     ).fetchall()
     return [(int(aid), int(round(stw))) for aid, stw in rows if stw and stw >= 1]
 
