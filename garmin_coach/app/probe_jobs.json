@@ -1,0 +1,188 @@
+[
+ {
+  "key": "fit_hrm_run",
+  "fit": 25327812113
+ },
+ {
+  "key": "fit_hrm_run_hrv",
+  "fit": 25327812113,
+  "message": "hrv",
+  "limit": 3
+ },
+ {
+  "key": "fit_hrm_run_record",
+  "fit": 25327812113,
+  "message": "record",
+  "limit": 2
+ },
+ {
+  "key": "fit_hrm_run_session",
+  "fit": 25327812113,
+  "message": "session",
+  "limit": 1
+ },
+ {
+  "key": "fit_hrm_run_split",
+  "fit": 25327812113,
+  "message": "split",
+  "limit": 3
+ },
+ {
+  "key": "fit_hrm_run_lap",
+  "fit": 25327812113,
+  "message": "lap",
+  "limit": 1
+ },
+ {
+  "key": "fit_arm_run",
+  "fit": 25306648777
+ },
+ {
+  "key": "fit_arm_run_record",
+  "fit": 25306648777,
+  "message": "record",
+  "limit": 2
+ },
+ {
+  "key": "fit_swim",
+  "fit": 25281047886
+ },
+ {
+  "key": "fit_swim_hr",
+  "fit": 25281047886,
+  "message": "hr",
+  "limit": 2
+ },
+ {
+  "key": "fit_treppe",
+  "fit": 25297958459
+ },
+ {
+  "key": "fit_hiit",
+  "fit": 25309095679
+ },
+ {
+  "key": "health_status",
+  "method": "get_health_status_range",
+  "args": {
+   "start": "2026-12-01",
+   "end": "2026-12-09"
+  }
+ },
+ {
+  "key": "health_status_alt",
+  "method": "get_health_status_range",
+  "args": {
+   "start": "2025-01-01",
+   "end": "2025-01-10"
+  }
+ },
+ {
+  "key": "act_detail",
+  "method": "get_activity",
+  "args": {
+   "activity_id": "25327812113"
+  }
+ },
+ {
+  "key": "act_stamina_zones",
+  "method": "get_activity_stamina_time_in_zones",
+  "args": {
+   "activity_id": "25327812113"
+  }
+ },
+ {
+  "key": "act_ciq",
+  "method": "get_activity_connect_iq_fields",
+  "args": {
+   "activity_id": "25297958459"
+  }
+ },
+ {
+  "key": "stamina_curve",
+  "method": "get_stamina_curve",
+  "args": {}
+ },
+ {
+  "key": "stamina_change",
+  "method": "get_stamina_curve_change",
+  "args": {
+   "start": "2026-06-01",
+   "end": "2026-12-09"
+  }
+ },
+ {
+  "key": "ftp_run",
+  "method": "get_functional_threshold_power_range",
+  "args": {
+   "start": "2026-01-01",
+   "end": "2026-12-09",
+   "sport": "RUNNING"
+  }
+ },
+ {
+  "key": "ftp_run_2023",
+  "method": "get_functional_threshold_power_range",
+  "args": {
+   "start": "2023-01-01",
+   "end": "2023-12-31",
+   "sport": "RUNNING"
+  }
+ },
+ {
+  "key": "power_weight",
+  "method": "get_power_to_weight_range",
+  "args": {
+   "start": "2026-11-01",
+   "end": "2026-12-09",
+   "sport": "RUNNING"
+  }
+ },
+ {
+  "key": "running_economy",
+  "method": "get_running_economy",
+  "args": {}
+ },
+ {
+  "key": "heart_rates",
+  "method": "get_heart_rates",
+  "args": {
+   "cdate": "2026-12-08"
+  }
+ },
+ {
+  "key": "heart_rates_2022",
+  "method": "get_heart_rates",
+  "args": {
+   "cdate": "2022-03-15"
+  }
+ },
+ {
+  "key": "stress",
+  "method": "get_stress_data",
+  "args": {
+   "cdate": "2026-12-08"
+  }
+ },
+ {
+  "key": "stress_2022",
+  "method": "get_stress_data",
+  "args": {
+   "cdate": "2022-03-15"
+  }
+ },
+ {
+  "key": "sleep_keys",
+  "method": "get_sleep_data",
+  "args": {
+   "cdate": "2026-12-09"
+  }
+ },
+ {
+  "key": "act_hr_zones",
+  "method": "get_activity_hr_in_timezones",
+  "args": {
+   "activity_id": "25327812113"
+  }
+ }
+]

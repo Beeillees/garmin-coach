@@ -100,3 +100,54 @@ def garmin_probe(method: str, args: dict | None = None) -> dict:
         "gekuerzt": len(text) > MAX_JSON_CHARS,
         "daten": json.loads(text) if len(text) <= MAX_JSON_CHARS else text[:MAX_JSON_CHARS],
     }
+
+
+# --- Erkundungsaufträge beim Start ---------------------------------------------
+# Das MCP-Werkzeug ist im Chat nicht immer sofort sichtbar. Deshalb können Erkundungen auch als
+# Auftragsliste (probe_jobs.json) mitkommen: Der Sammler arbeitet sie nach dem Login einmal ab und
+# legt die Ergebnisse in der Tabelle probe_results ab (lesbar mit query_sql). Erledigte Aufträge
+# (gleicher Schlüssel) werden nicht wiederholt.
+
+JOBS_FILE = Path(__file__).with_name("probe_jobs.json")
+
+PROBE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS probe_results (
+    job        TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    ok         INTEGER NOT NULL,
+    data       TEXT
+);
+"""
+
+
+def run_jobs(store) -> int:
+    import logging
+    from db import now_iso
+    log = logging.getLogger("garmin_coach.probe")
+    store.conn.executescript(PROBE_SCHEMA)
+    if not JOBS_FILE.exists():
+        return 0
+    try:
+        jobs = json.loads(JOBS_FILE.read_text(encoding="utf-8"))
+    except ValueError as e:
+        log.warning("probe_jobs.json nicht lesbar: %s", e)
+        return 0
+    n = 0
+    for job in jobs:
+        key = job["key"]
+        if store.conn.execute("SELECT 1 FROM probe_results WHERE job=? AND ok=1", (key,)).fetchone():
+            continue
+        try:
+            if job.get("fit"):
+                data = fit_inspect(int(job["fit"]), job.get("message"), int(job.get("limit", 3)))
+            else:
+                data = garmin_probe(job["method"], job.get("args"))
+            ok = 1
+        except Exception as e:
+            data, ok = {"fehler": repr(e)}, 0
+        store.conn.execute("INSERT OR REPLACE INTO probe_results(job, created_at, ok, data) VALUES(?,?,?,?)",
+                           (key, now_iso(), ok, json.dumps(data, ensure_ascii=False, default=str)))
+        store.conn.commit()
+        log.info("Erkundung %s: %s", key, "ok" if ok else data["fehler"][:200])
+        n += 1
+    return n

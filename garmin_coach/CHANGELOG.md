@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1
+- Erkundungsaufträge: `probe_jobs.json` wird nach dem Login einmal abgearbeitet, Ergebnisse in der
+  Tabelle `probe_results` (für query_sql).
+
 ## 0.14.0
 - garminconnect 0.3.20 → 0.3.22 (neu u. a. Health Status, Stamina je Einheit, Connect-IQ-Felder).
 - Neue Erkundungs-Werkzeuge (rein lesend): `fit_inspect(activity_id, message)` zeigt Nachrichtentypen,

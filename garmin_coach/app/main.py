@@ -16,6 +16,7 @@ import fit_store
 import stepmill
 import ha_setup
 import history
+import probe
 import weather
 import scheduler
 import workouts
@@ -133,6 +134,11 @@ def sync_worker(opts: dict) -> None:
         except Exception as e:
             log.error("Login bei Garmin fehlgeschlagen: %s (neuer Versuch in 30 min)", e)
             time.sleep(1800)
+
+    try:  # Erkundungsaufträge (probe_jobs.json) einmalig abarbeiten
+        probe.run_jobs(store)
+    except Exception as e:
+        log.error("Erkundung fehlgeschlagen: %s", e)
 
     # Einmaliges Nachladen alter Tageswerte und Aktivitäten
     backfill = int(opts.get("backfill_days") or 0)
