@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.14.2
+- fit_inspect: Datenbankzugriff korrigiert; weitere Erkundungsaufträge.
+
 ## 0.14.1
 - Erkundungsaufträge: `probe_jobs.json` wird nach dem Login einmal abgearbeitet, Ergebnisse in der
   Tabelle `probe_results` (für query_sql).

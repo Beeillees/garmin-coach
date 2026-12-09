@@ -28,11 +28,8 @@ def _val(v):
 
 
 def fit_path(activity_id: int) -> Path:
-    conn = queries.connect()
-    try:
+    with queries.connect() as conn:
         row = conn.execute("SELECT fit_path FROM activities WHERE activity_id=?", (activity_id,)).fetchone()
-    finally:
-        conn.close()
     if not row or not row[0]:
         raise ValueError(f"Keine FIT-Datei zu Aktivität {activity_id}")
     path = DATA_DIR / row[0]

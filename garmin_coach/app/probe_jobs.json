@@ -184,5 +184,80 @@
   "args": {
    "activity_id": "25327812113"
   }
+ },
+ {
+  "key": "health_status_2025-06-01",
+  "method": "get_health_status_range",
+  "args": {
+   "start": "2025-06-01",
+   "end": "2025-06-10"
+  }
+ },
+ {
+  "key": "health_status_2025-09-01",
+  "method": "get_health_status_range",
+  "args": {
+   "start": "2025-09-01",
+   "end": "2025-09-10"
+  }
+ },
+ {
+  "key": "health_status_2025-11-01",
+  "method": "get_health_status_range",
+  "args": {
+   "start": "2025-11-01",
+   "end": "2025-11-10"
+  }
+ },
+ {
+  "key": "hr_2023-12-09",
+  "method": "get_heart_rates",
+  "args": {
+   "cdate": "2023-12-09"
+  }
+ },
+ {
+  "key": "hr_2024-12-09",
+  "method": "get_heart_rates",
+  "args": {
+   "cdate": "2024-12-09"
+  }
+ },
+ {
+  "key": "hr_2025-06-09",
+  "method": "get_heart_rates",
+  "args": {
+   "cdate": "2025-06-09"
+  }
+ },
+ {
+  "key": "hr_2025-12-09",
+  "method": "get_heart_rates",
+  "args": {
+   "cdate": "2025-12-09"
+  }
+ },
+ {
+  "key": "hr_2026-06-09",
+  "method": "get_heart_rates",
+  "args": {
+   "cdate": "2026-06-09"
+  }
+ },
+ {
+  "key": "ftp_run_2022",
+  "method": "get_functional_threshold_power_range",
+  "args": {
+   "start": "2022-01-01",
+   "end": "2022-12-31",
+   "sport": "RUNNING"
+  }
+ },
+ {
+  "key": "act_detail_old",
+  "method": "get_activity",
+  "args": {
+   "activity_id": "25138135675"
+  }
  }
 ]
