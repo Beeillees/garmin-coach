@@ -303,12 +303,12 @@ def run(g, store: Store, days_back: int, full: bool) -> dict:
     out = {}
     steps = [
         ("health_status", lambda: sync_health_status(g, store, days_back if full else 2)),
-        ("details", lambda: sync_activity_details(g, store, DETAIL_BATCH if full else 10)),
         ("intraday", lambda: sync_intraday(g, store, days_back if full else 1,
                                            INTRADAY_BATCH_DAYS if full else 0)),
     ]
     if full:
         steps.append(("leistung", lambda: sync_power(g, store)))
+    steps.append(("details", lambda: sync_activity_details(g, store, DETAIL_BATCH if full else 10)))
     for name, fn in steps:
         try:
             out[name] = fn()
