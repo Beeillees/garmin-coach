@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.1
+- Wochenhistorie und HA-Sensoren mit längerer Abfragezeit (während der Neu-Auswertung brach die Historie ab).
+- HA-Sensor `datenstand`: Fortschritt der Neu-Auswertung und Stand aller Zusatzdaten.
+
 ## 0.15.0
 - **Health Status** (Garmin): täglicher Abgleich von HRV, Ruhepuls, SpO2, Hauttemperatur und Atmung mit dem
   persönlichen Basisbereich, als Tageswert `daily_raw` source `health_status` plus Historie, soweit Garmin sie

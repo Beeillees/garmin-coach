@@ -40,7 +40,7 @@ def _stair_ascent_sql(data, fit_ascent=None):
 
 
 @contextmanager
-def connect(db_file: Path = None):
+def connect(db_file: Path = None, timeout_s: float = None):
     path = Path(db_file or DB_FILE)
     if not path.exists():
         raise FileNotFoundError(f"Datenbank {path} existiert noch nicht")
@@ -52,7 +52,7 @@ def connect(db_file: Path = None):
     conn.create_function("sport_gruppe", 2, _sport_group_sql, deterministic=True)
     conn.create_function("treppen_hm", 1, _stair_ascent_sql, deterministic=True)
     conn.create_function("treppen_hm", 2, _stair_ascent_sql, deterministic=True)
-    deadline = time.monotonic() + QUERY_TIMEOUT_S
+    deadline = time.monotonic() + (timeout_s or QUERY_TIMEOUT_S)
     conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10000)
     try:
         yield conn

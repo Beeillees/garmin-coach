@@ -454,6 +454,13 @@ def _extra_sensors(c, today: str) -> list:
                     "laktat_hf_garmin"],
         "wochen": wochen,
     }))
+    ob = qx.overview_block(c)
+    v2 = ob.get("fit_v2") or {}
+    out.append(S("datenstand", "Datenstand Zusatzdaten",
+                 round(100 * v2.get("neu_ausgewertet", 0) / v2["gesamt"], 1) if v2.get("gesamt") else None,
+                 "%", None, M, "mdi:database-check", {
+                     **ob, "hinweis": "Zustand = Anteil der FIT-Dateien, die mit Parser-Version 2 neu ausgewertet "
+                                      "sind (GPS, Leistungszustand, Stamina, RR/DFA)."}))
     lv = sv.get("letzte_vt1") or {}
     out.append(S("aerobe_schwelle", "Aerobe Schwelle (VT1)", lv.get("hf"), "bpm", None, M, "mdi:heart-flash", {
         "pace": lv.get("pace"), "watt": lv.get("watt"), "r2": lv.get("r2"), "start": lv.get("start"),
@@ -468,7 +475,7 @@ def build() -> dict:
     today = date.today().isoformat()
     rows = queries.daily_metrics(today, today)
     row = rows[0] if rows and rows[0].get("tag") == today else {}
-    with connect() as c:
+    with connect(timeout_s=60) as c:
         raw = _raw_day(c, today)
         sensors = _daily_sensors(today, row, raw)
         sensors += _training_sensors(c, row)

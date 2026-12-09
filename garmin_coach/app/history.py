@@ -192,7 +192,7 @@ def _week_values(w: dict) -> dict:
 def compute(db_file=None) -> dict:
     """{montag: werte} für alle Wochen ab START_YEAR mit Daten."""
     weeks = {}
-    with connect(db_file) as c:
+    with connect(db_file, timeout_s=300) as c:
         _daily(c, weeks)
         _activities(c, weeks)
     out = {}
