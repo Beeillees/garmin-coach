@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import queries_extra as qx
 import sports
 from db import zeitpunkt_aus
 
@@ -490,6 +491,7 @@ def overview(db_file=None) -> dict:
                   "MIN(a.start_local) FROM activity_weather w JOIN activities a USING(activity_id)")
               if _table_exists(c, "activity_weather") else None)
         diary_n = (one("SELECT COUNT(*), MIN(day), MAX(day) FROM diary") if _table_exists(c, "diary") else None)
+        extra = qx.overview_block(c)
     groups = {}
     for r in rows:
         g = sports.group(r["type_key"], r["sport"])
@@ -521,6 +523,7 @@ def overview(db_file=None) -> dict:
         if wx else None,
         "schnappschuesse": {"letzter_tag": snaps[0], "quellen": snaps[1]},
         "letzter_sync": dict(last_sync) if last_sync else None,
+        "zusatzdaten": extra,
     }
 
 
@@ -630,7 +633,8 @@ _LIST_COLS = """
     s.avg_hr AS s_avg_hr, s.max_hr AS s_max_hr, s.avg_cadence, s.avg_power, s.normalized_power,
     s.ascent_m, s.descent_m, s.te_aerobic, s.te_anaerobic, s.training_load,
     s.avg_step_length_mm, s.avg_gct_ms, s.avg_vo_mm, s.avg_vr_pct, s.avg_resp, s.time_in_hr_zone,
-    s.rpe, s.feel, s.efficiency, s.decoupling_pct, s.speed_cv_pct, s.target_hit_pct, s.hr_recovery_60s
+    s.rpe, s.feel, s.efficiency, s.decoupling_pct, s.speed_cv_pct, s.target_hit_pct, s.hr_recovery_60s,
+    s.perf_cond_end, s.stamina_end, s.vt1_hr
 """
 
 
@@ -686,6 +690,8 @@ def list_activities(start_date=None, end_date=None, sport=None, limit=50, db_fil
             "rpe": r["rpe"], "gefuehl": r["feel"],
             "effizienz": r["efficiency"], "drift_pct": r["decoupling_pct"], "tempo_cv_pct": r["speed_cv_pct"],
             "zieltempo_treffer_pct": r["target_hit_pct"], "pulserholung_60s": r["hr_recovery_60s"],
+            "leistungszustand_ende": r["perf_cond_end"], "stamina_ende_pct": r["stamina_end"],
+            "vt1_hf": r["vt1_hr"],
             "bestzeit": True if js.get("pr") or js.get("isPR") else None,
             "wetter": _weather_short(r) if has_wx else None,
             "bewertung": RATING_LABELS.get(r["rt_bewertung"]) if has_rt and r["rt_bewertung"] else None,
@@ -801,6 +807,10 @@ def get_activity(activity_id: int, db_file=None) -> dict:
         }
     if js:
         out["garmin"] = _garmin_summary(js, group)
+    with connect(db_file) as c2:
+        extra = qx.activity_block(c2, activity_id, s)
+    if extra:
+        out["zusatz"] = extra
     if wx:
         out["wetter"] = _weather_out(wx)
     if rating:
@@ -856,6 +866,8 @@ TIMESERIES_FIELDS = {
     "altitude_m": "AVG(altitude_m)", "cadence": "AVG(cadence)", "power": "AVG(power)",
     "gct_ms": "AVG(gct_ms)", "gct_balance_pct": "AVG(gct_balance_pct)", "vo_mm": "AVG(vo_mm)",
     "vr_pct": "AVG(vr_pct)", "step_length_mm": "AVG(step_length_mm)", "resp": "AVG(resp)", "temp": "AVG(temp)",
+    "perf_cond": "AVG(perf_cond)", "stamina_pot": "MIN(stamina_pot)", "stamina_avail": "MIN(stamina_avail)",
+    "lat": "AVG(lat)", "lon": "AVG(lon)",
 }
 
 
@@ -1151,6 +1163,11 @@ def _daily_row(day: str, src: dict) -> dict:
         "vo2max": _dig(mm, "generic", "vo2MaxPreciseValue"),
         **_weight_out(src.get("weight")),
     }
+    hs = qx.health_compact(src.get("health_status"))
+    if hs:
+        row["health_status"] = {k: v.get("lage") for k, v in hs["werte"].items()}
+        if hs["ausserhalb"]:
+            row["health_ausserhalb"] = hs["ausserhalb"]
     if morning:
         row.update({
             "bereitschaft": morning.get("score"),
@@ -1182,6 +1199,7 @@ def daily_metrics(start_date=None, end_date=None, db_file=None) -> list:
         notes = _notes_between(c, start, end)
         diary = _diary_between(c, start, end)
         wmap = _weight_days(c, (date.fromisoformat(start) - timedelta(days=13)).isoformat(), end)
+        imap = qx.intraday_map(c, start, end)
     by_day = {}
     for r in rows:
         by_day.setdefault(r["day"], {})[r["source"]] = _loads(r["data"])
@@ -1202,6 +1220,7 @@ def daily_metrics(start_date=None, end_date=None, db_file=None) -> list:
             m7_prev = _weight_mean7(wmap, (date.fromisoformat(day) - timedelta(days=7)).isoformat())
             if m7_prev is not None:
                 row["gewicht_vorwoche_diff"] = round(m7 - m7_prev, 2)
+        row.update(qx.intraday_short(imap.get(day)))
         day_notes = [_note_text(n) for n in notes if n["day_from"] <= day <= n["day_to"]]
         if day_notes:
             row["notizen"] = day_notes
@@ -1914,6 +1933,7 @@ def review_data(kind: str = "woche", period: str = None, db_file=None) -> dict:
             if _table_exists(c, "coach_plan") else None
         races = c.execute("SELECT * FROM races WHERE day >= ? ORDER BY day", (s,)).fetchall() \
             if _table_exists(c, "races") else []
+        extra_period = qx.period_block(c, s, e)
     acts = sorted(acts, key=lambda a: a.get("start") or "")
     runs = [a for a in acts if a.get("sport_gruppe") == "laufen"]
     quote = rating_quote(s, e, db_file=db_file)
@@ -1979,6 +1999,7 @@ def review_data(kind: str = "woche", period: str = None, db_file=None) -> dict:
             "erholung": _recovery(ly_days),
         }) if ly and (ly_acts or ly_days) else None,
         "gewicht": _weight_compare(days, prev_days) or None,
+        "zusatz": extra_period or None,
         "tagebuch": diary,
         "notizen": [_note_text(n) for n in notes],
         "berichte_im_zeitraum": reports,
@@ -2003,6 +2024,18 @@ def review_data(kind: str = "woche", period: str = None, db_file=None) -> dict:
             "gewicht_kg_avg": _mean([d.get("gewicht_kg") for d in ds], 2),
         } for wk, ds in sorted(weeks.items())]
     return out
+
+
+# --- Zusatzdaten (0.15) ---------------------------------------------------------
+
+def tagesverlauf(day=None, days: int = 1, db_file=None) -> dict:
+    with connect(db_file) as c:
+        return qx.tagesverlauf(c, day, days)
+
+
+def schwellen_verlauf(wochen: int = 26, db_file=None) -> dict:
+    with connect(db_file) as c:
+        return qx.schwellen_verlauf(c, wochen)
 
 
 # --- Freie Abfrage ------------------------------------------------------------

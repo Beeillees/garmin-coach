@@ -2,6 +2,8 @@
 
 from statistics import mean, pstdev
 
+import dfa
+
 MOVING_SPEED = 1.0  # m/s, darunter gilt man als stehend/gehend
 MIN_DECOUPLING_S = 20 * 60
 
@@ -74,4 +76,39 @@ def compute(parsed: dict) -> dict:
         "target_laps": hit_n,
         "hr_recovery_60s": hr_recovery(laps, recs),
         "hr_samples": sum(1 for r in recs if r.get("hr")),
+        **performance_condition(recs),
+        **rr_analysis(parsed.get("rr") or [], recs, s),
+        "gps_points": sum(1 for r in recs if r.get("lat") is not None) or None,
     }
+
+
+def performance_condition(recs) -> dict:
+    """Leistungszustand (Garmin zeigt ihn nach 6–20 min): erster, letzter, kleinster, größter Wert."""
+    pc = [r["perf_cond"] for r in recs if r.get("perf_cond") is not None]
+    if not pc:
+        return {}
+    return {"perf_cond_start": pc[0], "perf_cond_end": pc[-1], "perf_cond_min": min(pc), "perf_cond_max": max(pc)}
+
+
+def rr_analysis(rr, recs, session) -> dict:
+    """DFA-α1 und VT1/VT2-Schätzung aus RR-Intervallen. Nur mit Brustgurt (HRM Pro o. Ä.) verlässlich;
+    ohne Gurt in den Geräten wird nur die Zahl der Schläge gespeichert."""
+    if not rr:
+        return {}
+    out = {"rr_beats": len(rr)}
+    devices = " ".join(session.get("devices") or []).lower()
+    chest = "hrm" in devices
+    res = dfa.analyse(rr, recs) if chest else None
+    if not res:
+        return out
+    out["rr_artifact_pct"] = res["artifact_pct"]
+    out["dfa_windows"] = len(res["windows"])
+    out["dfa_alpha1_median"] = res.get("alpha1_median")
+    for k in ("vt1", "vt2"):
+        v = res.get(k) or {}
+        out[f"{k}_hr"] = v.get("hr")
+        out[f"{k}_speed"] = v.get("speed")
+        out[f"{k}_power"] = v.get("power")
+    out["vt1_r2"] = (res.get("vt1") or {}).get("r2")
+    out["_dfa_windows"] = res["windows"]
+    return out

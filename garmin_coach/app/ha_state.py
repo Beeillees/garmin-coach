@@ -9,10 +9,11 @@ Tageswerte gelten für heute (Schlaf und HRV = letzte Nacht). Fehlt der Wert fü
 ist der Zustand None (in HA "unbekannt"), das Attribut 'tag' zeigt, worauf sich der Wert bezieht.
 """
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import history
 import queries
+import queries_extra as qx
 from queries import _clean, _dig, _first_not_none as _first, _loads, _r, connect
 
 STATUS_DE = {
@@ -272,6 +273,19 @@ def _activity_sensor(c) -> dict:
             "SELECT * FROM diary WHERE activity_id=? ORDER BY id", (a["activity_id"],))]
         if diary:
             extra["tagebuch"] = diary
+        s_row = c.execute("SELECT * FROM fit_sessions WHERE activity_id=?", (a["activity_id"],)).fetchone()
+        z = qx.activity_block(c, a["activity_id"], s_row)
+        st, pc = z.get("stamina") or {}, z.get("leistungszustand") or {}
+        extra.update({
+            "stamina_start_pct": st.get("start_pct"), "stamina_ende_pct": st.get("ende_pct"),
+            "stamina_min_pct": st.get("minimum_verfuegbar_pct"),
+            "leistungszustand_start": pc.get("start"), "leistungszustand_ende": pc.get("ende"),
+            "impact_load": z.get("impact_load"), "workout_erfuellung_pct": z.get("workout_erfuellung_pct"),
+            "vt1_hf": ((z.get("hrv_rr") or {}).get("vt1") or {}).get("hf"),
+            "vt1_pace": ((z.get("hrv_rr") or {}).get("vt1") or {}).get("pace"),
+            "rr_schlaege": (z.get("hrv_rr") or {}).get("schlaege"),
+            "erholung_danach": z.get("erholung_danach"),
+        })
     mins = a.get("minuten")
     start = a.get("start")
     return S("letzte_aktivitaet", "Letzte Aktivität", a.get("name"), icon="mdi:run-fast", attributes={
@@ -376,6 +390,80 @@ def _history_sensors(c) -> list:
     return out
 
 
+def _pace_s(speed):
+    return round(1000 / speed) if speed else None
+
+
+def _extra_sensors(c, today: str) -> list:
+    """Ab 0.15: Health Status, Tagesverlauf, Laufleistung/Schwellen."""
+    out = []
+    # Health Status: Zustand = Zahl der Werte außerhalb des Basisbereichs
+    rows = c.execute("SELECT day, data FROM daily_raw WHERE source='health_status' AND data IS NOT NULL "
+                     "ORDER BY day DESC LIMIT 28").fetchall()
+    if rows:
+        cur = qx.health_compact(_loads(rows[0]["data"]))
+        keys = ["hrv", "ruhepuls", "spo2", "hauttemperatur", "atmung"]
+        lage_num = {"im_bereich": 0, "darueber": 1, "darunter": -1}
+        hist = []
+        for r in reversed(rows):
+            h = qx.health_compact(_loads(r["data"])).get("werte") or {}
+            hist.append([r["day"], *[lage_num.get((h.get(k) or {}).get("lage")) for k in keys]])
+        out.append(S("health_status", "Health Status", len(cur.get("ausserhalb") or []), None, None, M,
+                     "mdi:shield-heart-outline", {
+                         "tag": rows[0]["day"], "werte": cur.get("werte"), "ausserhalb": cur.get("ausserhalb"),
+                         "spalten": keys, "tage": hist,
+                         "hinweis": "Zustand = Anzahl Werte außerhalb des Basisbereichs (0 = alles normal). "
+                                    "tage: 0 im Bereich, 1 darüber, -1 darunter.",
+                     }))
+    # Tagesverlauf heute und gestern
+    for key, name, d in (("tagesverlauf_heute", "Tagesverlauf heute", today),
+                         ("tagesverlauf_gestern", "Tagesverlauf gestern",
+                          (date.fromisoformat(today) - timedelta(days=1)).isoformat())):
+        v = qx.intraday_day(c, d)
+        if v is None:
+            continue
+        w = v.get("wach") or {}
+        out.append(S(key, name, w.get("stress_avg"), None, None, M, "mdi:chart-timeline-variant", {
+            "tag": d, "stunden_spalten": ["stunde", "hf_avg", "hf_min", "hf_max", "stress_avg", "stress_max",
+                                          "body_battery"],
+            "stunden": v.get("stunden"), "wach": w, "schlaf": v.get("schlaf"), "abend": v.get("abend"),
+            "erholung": v.get("erholung"), "body_battery": v.get("body_battery"),
+        }))
+    # Tagesmarker der letzten 90 Tage für Verlaufsgrafiken
+    start = (date.fromisoformat(today) - timedelta(days=89)).isoformat()
+    m = qx.intraday_map(c, start, today)
+    if m:
+        cols = ["hf_min_wach", "hf_avg_wach", "stress_wach", "stress_hoch_min", "abend_hf", "abend_stress",
+                "schlaf_hf_min"]
+        tage = []
+        for d in sorted(m):
+            v = m[d] or {}
+            w, a, sl = v.get("wach") or {}, v.get("abend") or {}, v.get("schlaf") or {}
+            tage.append([d, w.get("hf_min"), w.get("hf_avg"), w.get("stress_avg"), w.get("stress_hoch_min"),
+                         a.get("hf_avg"), a.get("stress_avg"), sl.get("hf_min")])
+        out.append(S("tagesmarker", "Tagesmarker", tage[-1][3], None, None, M, "mdi:calendar-heart",
+                     {"spalten": cols, "tage": tage}))
+    # Laufleistung und Schwellen je Woche (52 Wochen)
+    sv = qx.schwellen_verlauf(c, 52)
+    p = qx.power_latest(c)
+    wochen = [[w["woche"], w.get("ftp_w"), w.get("w_kg"), w.get("vt1_hf"), w.get("vt1_watt"), w.get("vt2_hf"),
+               w.get("leistungszustand_ende"), w.get("laktat_hf_garmin")] for w in sv["wochen"]]
+    out.append(S("laufleistung", "Laufleistung FTP", p["ftp_w"] if p else None, "W", "power", M, "mdi:flash", {
+        "tag": p["day"] if p else None, "w_kg": round(p["w_kg"], 2) if p and p["w_kg"] else None,
+        "spalten": ["woche", "ftp_w", "w_kg", "vt1_hf", "vt1_watt", "vt2_hf", "leistungszustand_ende",
+                    "laktat_hf_garmin"],
+        "wochen": wochen,
+    }))
+    lv = sv.get("letzte_vt1") or {}
+    out.append(S("aerobe_schwelle", "Aerobe Schwelle (VT1)", lv.get("hf"), "bpm", None, M, "mdi:heart-flash", {
+        "pace": lv.get("pace"), "watt": lv.get("watt"), "r2": lv.get("r2"), "start": lv.get("start"),
+        "activity_id": lv.get("activity_id"), "einheiten_mit_rr": sv.get("einheiten_mit_rr"),
+        "letzte_mit_rr": sv.get("letzte_mit_rr"),
+        "hinweis": "DFA-α1 (α1 = 0,75) aus RR-Intervallen; braucht Brustgurt und 'HFV aufzeichnen' auf der Uhr.",
+    }))
+    return out
+
+
 def build() -> dict:
     today = date.today().isoformat()
     rows = queries.daily_metrics(today, today)
@@ -387,5 +475,10 @@ def build() -> dict:
         sensors += [_weight_sensor(c), _activity_sensor(c), _diary_sensor(c), _sync_sensor(c)]
         sensors += _report_sensors(c)
         sensors += _history_sensors(c)
+        try:
+            sensors += _extra_sensors(c, today)
+        except Exception:  # Zusatzsensoren dürfen die übrigen nie verhindern
+            import logging
+            logging.getLogger("garmin_coach.ha").exception("Zusatzsensoren nicht erzeugt")
     return {"erzeugt": datetime.now(timezone.utc).isoformat(timespec="seconds"), "tag": today,
             "sensoren": sensors}

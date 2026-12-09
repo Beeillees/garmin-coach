@@ -32,7 +32,7 @@ log = logging.getLogger("garmin_coach.mcp")
 PORT = 8099
 PATH = "/mcp"
 STATE_PATH = "/ha/state"
-VERSION = "0.14.2"
+VERSION = "0.15.0"
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
                             open_world_hint=False)
@@ -119,6 +119,13 @@ Empfohlener Einstieg: data_overview, dann list_activities bzw. daily_metrics.
   in Garmin Connect an und plant sie auf ein Datum; die Uhr lädt sie beim nächsten Sync. Erst mit
   vorschau=True prüfen, wenn unsicher. list_workouts zeigt geplante Trainings (auch fremde Apps),
   delete_workout löscht nur Trainings des Coaches.
+- Ab 0.15: Health Status in daily_metrics (health_ausserhalb = Werte außerhalb von Garmins
+  Basisbereich, gute Ergänzung zur Infekt-Frühwarnung). Tagesverlauf (tagesverlauf): Puls/Stress je
+  Stunde, Wach-Ruhepuls, Abend vor dem Schlafen, Erholung nach Einheiten – nur Kontext ("was war an dem
+  Tag los?"), Bruno will Garmins Stress-/Energiewerte nicht als Trainingsampel. Je Einheit (get_activity
+  'zusatz'): Stamina, Leistungszustand (Performance Condition), Impact Load; mit Brustgurt und
+  "HFV aufzeichnen" RR-Intervalle mit DFA-α1 und VT1-Schätzung (aerobe Schwelle).
+  schwellen_verlauf: FTP Laufen, W/kg, VT1 und Leistungszustand je Woche.
 - StepMill: Brunos Connect-IQ-App zählt Stockwerke über die Schritte (Entwicklerfeld `stockwerke`);
   der Sync trägt sie automatisch als Garmin-Stockwerke ein. set_floors korrigiert eine Einheit.
 """
@@ -262,7 +269,10 @@ def get_activity(activity_id: int) -> dict:
     Schrittlänge, Bodenkontakt, vertikale Bewegung, Watt, Atmung), Workout-Schritte mit
     Zielvorgaben, Schwimmbahnen und Sätze. Block 'garmin' mit Zusatzwerten aus Garmin Connect:
     steigungsbereinigte Pace, Body-Battery-Verbrauch, Trainingseffekt-Label, schnellste
-    Abschnitte, Bestzeit, Schweißverlust, Atemfrequenz, Leistungszonen. Dazu Notizen des Tages."""
+    Abschnitte, Bestzeit, Schweißverlust, Atemfrequenz, Leistungszonen. Dazu Notizen des Tages.
+    Block 'zusatz': Stamina (Start/Ende/Minimum), Leistungszustand (Start/Ende/Min/Max), Impact Load,
+    Workout-Erfüllung, bei RR-Daten DFA-α1 mit VT1/VT2-Schätzung, Abschnitte der Uhr (Lauf/Geh/Steig) und
+    'erholung_danach' (Puls 30/60/120 min nach dem Ende, Stress danach) aus dem Tagesverlauf."""
     return _call("get_activity", queries.get_activity, activity_id=activity_id)
 
 
@@ -272,7 +282,8 @@ def get_activity_timeseries(activity_id: int, resolution_s: int = 10, fields: li
     """Verlauf einer Einheit (z. B. Pulskurve), gemittelt über resolution_s Sekunden.
 
     fields aus: hr, max_hr, speed, distance_m, altitude_m, cadence, power, gct_ms,
-    gct_balance_pct, vo_mm, vr_pct, step_length_mm, resp, temp.
+    gct_balance_pct, vo_mm, vr_pct, step_length_mm, resp, temp, perf_cond (Leistungszustand),
+    stamina_pot, stamina_avail (Stamina in %), lat, lon (GPS in Grad).
     Standard: hr, speed, cadence, power, altitude_m. start_s/end_s schneiden einen Abschnitt aus.
     Max. 2000 Punkte; für lange Einheiten resolution_s erhöhen. Nur für ausgewertete FIT-Dateien.
     """
@@ -291,7 +302,10 @@ def daily_metrics(start_date: str | None = None, end_date: str | None = None) ->
     Trainingsbereitschaft morgens und abends mit Erholungszeit, Tagesbilanz, Regeneration über
     Nacht und Faktoren, Trainingsstatus mit akuter/chronischer Last, VO2max, Hitze-/Höhen-
     akklimatisierung, Gewicht (niedrigster Wert des Tages in kg, 7-Tage-Mittel, Differenz zur Vorwoche,
-    BMI, ggf. Körperfett/-wasser, Muskelmasse), Notizen."""
+    BMI, ggf. Körperfett/-wasser, Muskelmasse), Notizen. Health Status (Garmins Abgleich von HRV,
+    Ruhepuls, SpO2, Hauttemperatur, Atmung mit dem Basisbereich; health_ausserhalb listet Abweichungen).
+    Aus dem Tagesverlauf: tag_hf_min_wach, tag_stress_wach, tag_stress_hoch_min, abend_hf/abend_stress
+    (2 h vor dem Einschlafen), schlaf_hf_min. Stundenwerte liefert tagesverlauf."""
     return _call("daily_metrics", queries.daily_metrics, start_date=start_date, end_date=end_date)
 
 
@@ -581,12 +595,38 @@ def query_sql(sql: str) -> dict:
 
     Wichtige Tabellen: fit_sessions (pro Einheit), fit_laps (pro Runde), fit_records
     (Sekundenwerte, t = Sekunden seit Start), activities (data = Garmin-JSON), daily_raw
-    (Tageswerte als JSON, mit json_extract auslesbar), garmin_snapshots, notes, coach_plan, races,
-    coach_reports, sync_log, mcp_log.
+    (Tageswerte als JSON, mit json_extract auslesbar; source 'health_status' = Garmin Health Status),
+    garmin_snapshots, notes, coach_plan, races, coach_reports, sync_log, mcp_log.
+    Ab 0.15: activity_detail (Garmin-Detailwerte je Einheit als JSON, z. B. beginPotentialStamina,
+    impactLoad, directWorkoutComplianceScore), power_history (ftp_w, w_kg je Tag), intraday_raw
+    (Rohkurven hr/stress), intraday_day (Stundenwerte und Marker als JSON), fit_splits, fit_rr
+    (RR-Intervalle in ms), fit_dfa (DFA-α1 je 2-min-Fenster); fit_records hat lat, lon, perf_cond,
+    stamina_pot, stamina_avail; fit_sessions vt1_hr/vt1_speed/vt1_power, perf_cond_*, stamina_*.
     Funktionen sport_gruppe(type_key, fit_sport) und treppen_hm(a.data) (Höhenmeter einer
     Treppen-Einheit). Erst describe_schema aufrufen, wenn Spalten unklar sind.
     """
     return _call("query_sql", queries.run_sql, sql=sql)
+
+
+# --- Zusatzdaten (0.15) ---------------------------------------------------------
+
+@server.tool(annotations=READ_ONLY)
+def tagesverlauf(day: str | None = None, days: int = 1) -> dict:
+    """Tagesverlauf von Puls und Stress (Standard: heute; days bis 31, endet an `day`).
+    Je Tag Stundenwerte [stunde, hf_avg, hf_min, hf_max, stress_avg, stress_max, body_battery] und Marker:
+    wach (HF-Minimum, Stress-Schnitt, Minuten hoher Stress/Ruhe ohne Schlaf und Einheiten), schlaf (HF),
+    abend (2 h vor dem Einschlafen) und erholung_nach_einheiten (HF 30/60/120 min nach dem Ende).
+    Für Fragen wie "Wie war der Tag, wie hat mein Puls reagiert?" – Kontext, keine Trainingsvorgabe;
+    Garmins Stresswert nicht überbewerten."""
+    return _call("tagesverlauf", queries.tagesverlauf, day=day, days=days)
+
+
+@server.tool(annotations=READ_ONLY)
+def schwellen_verlauf(wochen: int = 26) -> dict:
+    """Schwellen und Laufleistung je Woche: FTP Laufen und W/kg (Garmin), VT1/VT2 aus DFA-α1
+    (Median der Läufe mit RR-Intervallen), Leistungszustand am Ende der Läufe, Laktatschwellen-HF
+    (Garmin). Für Trends der aeroben Schwelle und der Laufleistung."""
+    return _call("schwellen_verlauf", queries.schwellen_verlauf, wochen=wochen)
 
 
 # --- Erkunden ------------------------------------------------------------------

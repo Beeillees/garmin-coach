@@ -4,6 +4,15 @@ Einheiten wie in der FIT-Spezifikation, nur wo nötig umgerechnet:
 - Tempo in m/s, Distanz in m, Zeiten in s
 - Kadenz beim Laufen/Gehen in Schritten pro Minute (FIT speichert pro Fuß)
 - Schrittlänge und vertikale Bewegung in mm, Bodenkontaktzeit in ms
+- GPS in Grad (FIT speichert Semicircles)
+
+Ab Parser-Version 2 zusätzlich (Fenix 8, von Garmin nicht dokumentiert, Feldnummern aus den
+Dateien abgeglichen mit Garmin Connect):
+- record unknown_90  = Leistungszustand (Performance Condition, z. B. +3)
+- record unknown_137 = Stamina potenziell in %, unknown_138 = Stamina verfügbar in %
+  (Startwert stimmt mit beginPotentialStamina aus Connect überein)
+- hrv-Nachrichten: RR-Intervalle (nur wenn auf der Uhr "HFV aufzeichnen" an ist, sinnvoll nur mit Brustgurt)
+- split-Nachrichten (Lauf/Geh/Steig-Abschnitte, Intervalle), Pulszonen je Runde
 """
 
 from datetime import datetime
@@ -31,6 +40,26 @@ def _jsonable(d: dict) -> dict:
     return out
 
 
+def _deg(semicircles):
+    if not isinstance(semicircles, (int, float)):
+        return None
+    v = semicircles * 180.0 / 2 ** 31
+    return round(v, 6) if -180 <= v <= 180 and v != 0 else None
+
+
+def _signed8(v):
+    """Leistungszustand: als sint8 gespeichert, fitdecode liefert ohne Profil ggf. 0..255."""
+    if not isinstance(v, int):
+        return None
+    if v > 127:
+        v -= 256
+    return v if -40 <= v <= 40 else None
+
+
+def _pct(v):
+    return v if isinstance(v, int) and 0 <= v <= 100 else None
+
+
 def _spm(whole, fractional, is_steps: bool):
     if whole is None:
         return None
@@ -42,11 +71,17 @@ def parse(path: str) -> dict:
     """Liest eine FIT-Datei und liefert alle relevanten Nachrichten als Dicts."""
     msgs = {
         "session": [], "lap": [], "record": [], "time_in_zone": [],
-        "workout_step": [], "length": [], "set": [], "device_info": [], "split": [],
+        "workout_step": [], "length": [], "set": [], "device_info": [], "split": [], "hrv": [],
     }
     with fitdecode.FitReader(path) as fr:
         for frame in fr:
             if not isinstance(frame, fitdecode.FitDataMessage) or frame.name not in msgs:
+                continue
+            if frame.name == "hrv":  # nur die RR-Zeiten, als Liste in Sekunden
+                for f in frame.fields:
+                    if f.name == "time" and f.value is not None:
+                        v = f.value if isinstance(f.value, (tuple, list)) else (f.value,)
+                        msgs["hrv"].extend(x for x in v if isinstance(x, (int, float)) and 0.2 < x < 3.0)
                 continue
             msgs[frame.name].append(
                 {f.name: f.value for f in frame.fields if f.value is not None}
@@ -61,6 +96,8 @@ def parse(path: str) -> dict:
 
     # Pulszonen der gesamten Einheit
     tiz = next((z for z in msgs["time_in_zone"] if z.get("reference_mesg") == "session"), {})
+    lap_tiz = {z.get("reference_index"): z.get("time_in_hr_zone") for z in msgs["time_in_zone"]
+               if z.get("reference_mesg") == "lap" and z.get("time_in_hr_zone")}
 
     devices = sorted({
         f"{d.get('manufacturer')}:{d.get('garmin_product') or d.get('product')}"
@@ -103,6 +140,10 @@ def parse(path: str) -> dict:
         "time_in_hr_zone": [None if x is None else round(x, 1)
                             for x in (tiz.get("time_in_hr_zone") or [])] or None,
         "devices": devices,
+        "stamina_start": _pct(s.get("unknown_205")),
+        "stamina_end": _pct(s.get("unknown_206")),
+        "stamina_min": _pct(s.get("unknown_207")),
+        "impact_load": s.get("unknown_221"),
         "data": _jsonable(s),
     }
 
@@ -161,6 +202,8 @@ def parse(path: str) -> dict:
             "descent_m": lp.get("total_descent"),
             "avg_temp": lp.get("avg_temperature"),
             "calories": lp.get("total_calories"),
+            "time_in_hr_zone": [None if x is None else round(x, 1) for x in lap_tiz.get(lp.get("message_index", i)) or []]
+                               or None,
             "data": _jsonable(lp),
         })
 
@@ -187,6 +230,11 @@ def parse(path: str) -> dict:
             "step_length_mm": r.get("step_length"),
             "resp": r.get("enhanced_respiration_rate") or r.get("respiration_rate"),
             "temp": r.get("temperature"),
+            "lat": _deg(r.get("position_lat")),
+            "lon": _deg(r.get("position_long")),
+            "perf_cond": _signed8(r.get("unknown_90")),
+            "stamina_pot": _pct(r.get("unknown_137")),
+            "stamina_avail": _pct(r.get("unknown_138")),
         }
 
     lengths = [{
@@ -210,8 +258,27 @@ def parse(path: str) -> dict:
         "data": _jsonable(st),
     } for i, st in enumerate(msgs["set"])]
 
+    splits = [{
+        "split_index": sp.get("message_index", i),
+        "split_type": str(sp.get("split_type") or ""),
+        "start_time": _iso(sp.get("start_time")),
+        "start_t": int((sp["start_time"] - start).total_seconds())
+                   if isinstance(sp.get("start_time"), datetime) and start else None,
+        "timer_s": sp.get("total_timer_time"),
+        "elapsed_s": sp.get("total_elapsed_time"),
+        "distance_m": sp.get("total_distance"),
+        "avg_speed": sp.get("avg_speed"),
+        "max_speed": sp.get("max_speed"),
+        "ascent_m": sp.get("total_ascent"),
+        "descent_m": sp.get("total_descent"),
+        "avg_vert_speed": sp.get("avg_vert_speed"),
+        "calories": sp.get("total_calories"),
+    } for i, sp in enumerate(msgs["split"])]
+
     return {
         "session": session,
+        "splits": splits,
+        "rr": msgs["hrv"],
         "laps": laps,
         "records": [records[t] for t in sorted(records)],
         "workout_steps": steps,

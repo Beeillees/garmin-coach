@@ -12,7 +12,9 @@ from pathlib import Path
 
 from garminconnect import Garmin
 
+import extras
 import fit_store
+import intraday
 import stepmill
 import ha_setup
 import history
@@ -114,9 +116,10 @@ def sync_worker(opts: dict) -> None:
     store = Store(DB_FILE)  # eigene Verbindung, SQLite-Verbindungen sind an ihren Thread gebunden
     fit_store.init(store)
     stepmill.init(store)
+    extras.init(store)
 
     # Bereits vorhandene, noch nicht ausgewertete FIT-Dateien zuerst abarbeiten
-    fit_store.process_pending(store, DATA_DIR)
+    fit_store.process_pending(store, DATA_DIR, only_new=True)
 
     has_tokens = TOKEN_DIR.exists() and any(TOKEN_DIR.iterdir())
     if not has_tokens and not (opts.get("email") and opts.get("password")):
@@ -146,7 +149,7 @@ def sync_worker(opts: dict) -> None:
         log.info("Starte Backfill über %d Tage, das kann eine Weile dauern ...", backfill)
         run_sync(g, store, DATA_DIR, backfill)
         BACKFILL_MARKER.write_text(str(backfill))
-        fit_store.process_pending(store, DATA_DIR)
+        fit_store.process_pending(store, DATA_DIR, only_new=True)
 
     days_back = int(opts.get("days_back") or 30)
     schedule = scheduler.Schedule(opts)
@@ -210,7 +213,7 @@ def sync_worker(opts: dict) -> None:
             result = full_sync() if kind == "voll" else quick()
             if "fehler" not in result and (kind == "voll" or result.get("neue_fit")):
                 try:
-                    fit_store.process_pending(store, DATA_DIR)
+                    fit_store.process_pending(store, DATA_DIR, only_new=True)
                 except Exception as e:
                     log.error("FIT-Auswertung fehlgeschlagen: %s", e)
                 try:  # Stockwerke der StepMill-App in Connect nachtragen (nur fehlende)
@@ -223,6 +226,12 @@ def sync_worker(opts: dict) -> None:
                     weather.sync(g, store, limit=WEATHER_BATCH if kind == "voll" else 5)
                 except Exception as e:
                     log.error("Wetter fehlgeschlagen: %s", e)
+            if "fehler" not in result and (kind == "voll" or result.get("neue_fit") or result.get("live")):
+                try:  # Health Status, Aktivitäts-Details, Tagesverlauf, FTP Laufen (ab 0.15)
+                    ex = extras.run(g, store, days_back, full=(kind == "voll"))
+                    intraday.rebuild(store, ex.get("intraday") or [])
+                except Exception as e:
+                    log.error("Zusatzdaten fehlgeschlagen: %s", e)
             if "fehler" not in result and kind == "voll":
                 _rebuild_history()
             if "fehler" not in result and (kind == "voll" or result.get("neue_fit") or result.get("live")):
@@ -280,6 +289,7 @@ def main() -> None:
     store.conn.close()
 
     _thread("sync", sync_worker, opts)
+    _thread("reparse", fit_store.reparse_worker, DB_FILE, DATA_DIR)
 
     if not opts.get("mcp_enabled", True):
         log.info("MCP-Server ist in den Einstellungen deaktiviert")

@@ -5,6 +5,7 @@ import logging
 import time
 from pathlib import Path
 
+import dfa
 import fit_parse
 import metrics
 from db import Store, now_iso
@@ -12,7 +13,7 @@ from db import Store, now_iso
 log = logging.getLogger("garmin_coach.fit")
 
 # Erhöhen, wenn sich Parser oder Kennzahlen ändern: dann werden alle Dateien neu ausgewertet.
-PARSER_VERSION = 1
+PARSER_VERSION = 2
 # Erhöhen, wenn ein Fehler behoben wurde: dann werden nur die fehlerhaften Dateien erneut versucht.
 ERROR_RETRY_VERSION = 2
 
@@ -90,6 +91,31 @@ CREATE TABLE IF NOT EXISTS fit_sets (
     PRIMARY KEY (activity_id, set_index)
 ) WITHOUT ROWID;
 
+-- ab Parser-Version 2
+CREATE TABLE IF NOT EXISTS fit_splits (
+    activity_id INTEGER NOT NULL,
+    split_index INTEGER NOT NULL,
+    split_type TEXT, start_time TEXT, start_t INTEGER, timer_s REAL, elapsed_s REAL,
+    distance_m REAL, avg_speed REAL, max_speed REAL, ascent_m REAL, descent_m REAL,
+    avg_vert_speed REAL, calories REAL,
+    PRIMARY KEY (activity_id, split_index)
+) WITHOUT ROWID;
+
+-- RR-Intervalle (Herzschlag-Abstände in ms), eine Zeile je Einheit als JSON-Liste
+CREATE TABLE IF NOT EXISTS fit_rr (
+    activity_id INTEGER PRIMARY KEY,
+    beats INTEGER, artifact_pct REAL,
+    rr_ms TEXT
+);
+
+-- DFA-α1 je 2-min-Fenster (alle 30 s)
+CREATE TABLE IF NOT EXISTS fit_dfa (
+    activity_id INTEGER NOT NULL,
+    t INTEGER NOT NULL,                 -- Mitte des Fensters, Sekunden seit Start
+    alpha1 REAL, hr REAL, speed REAL, power REAL, artifact_pct REAL,
+    PRIMARY KEY (activity_id, t)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS fit_errors (
     activity_id INTEGER PRIMARY KEY,
     parser_version INTEGER NOT NULL,
@@ -98,11 +124,32 @@ CREATE TABLE IF NOT EXISTS fit_errors (
 );
 """
 
-CHILD_TABLES = ("fit_laps", "fit_records", "fit_workout_steps", "fit_lengths", "fit_sets")
+CHILD_TABLES = ("fit_laps", "fit_records", "fit_workout_steps", "fit_lengths", "fit_sets", "fit_splits",
+                "fit_rr", "fit_dfa")
+
+# Spalten, die mit Parser-Version 2 dazukamen: (Tabelle, Spalte, Typ)
+MIGRATIONS = [
+    ("fit_records", "lat", "REAL"), ("fit_records", "lon", "REAL"), ("fit_records", "perf_cond", "INTEGER"),
+    ("fit_records", "stamina_pot", "INTEGER"), ("fit_records", "stamina_avail", "INTEGER"),
+    ("fit_laps", "time_in_hr_zone", "TEXT"),
+    ("fit_sessions", "stamina_start", "INTEGER"), ("fit_sessions", "stamina_end", "INTEGER"),
+    ("fit_sessions", "stamina_min", "INTEGER"), ("fit_sessions", "impact_load", "REAL"),
+    ("fit_sessions", "perf_cond_start", "INTEGER"), ("fit_sessions", "perf_cond_end", "INTEGER"),
+    ("fit_sessions", "perf_cond_min", "INTEGER"), ("fit_sessions", "perf_cond_max", "INTEGER"),
+    ("fit_sessions", "rr_beats", "INTEGER"), ("fit_sessions", "rr_artifact_pct", "REAL"),
+    ("fit_sessions", "dfa_windows", "INTEGER"), ("fit_sessions", "dfa_alpha1_median", "REAL"),
+    ("fit_sessions", "vt1_hr", "REAL"), ("fit_sessions", "vt1_speed", "REAL"), ("fit_sessions", "vt1_power", "REAL"),
+    ("fit_sessions", "vt1_r2", "REAL"), ("fit_sessions", "vt2_hr", "REAL"), ("fit_sessions", "vt2_speed", "REAL"),
+    ("fit_sessions", "vt2_power", "REAL"), ("fit_sessions", "gps_points", "INTEGER"),
+]
 
 
 def init(store: Store) -> None:
     store.conn.executescript(SCHEMA)
+    for table, col, typ in MIGRATIONS:
+        cols = {r[1] for r in store.conn.execute(f"PRAGMA table_info({table})")}
+        if col not in cols:
+            store.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
     store.conn.commit()
 
 
@@ -123,13 +170,21 @@ def save(store: Store, activity_id: int, parsed: dict, m: dict) -> None:
     with conn:  # eine Transaktion pro Datei
         for table in CHILD_TABLES:
             conn.execute(f"DELETE FROM {table} WHERE activity_id=?", (activity_id,))
-        session = {"parser_version": PARSER_VERSION, "parsed_at": now_iso(), **parsed["session"], **m}
+        session = {"parser_version": PARSER_VERSION, "parsed_at": now_iso(), **parsed["session"],
+                   **{k: v for k, v in m.items() if not k.startswith("_")}}
         _insert(conn, "fit_sessions", [session], activity_id)
         _insert(conn, "fit_laps", parsed["laps"], activity_id)
         _insert(conn, "fit_records", parsed["records"], activity_id)
         _insert(conn, "fit_workout_steps", parsed["workout_steps"], activity_id)
         _insert(conn, "fit_lengths", parsed["lengths"], activity_id)
         _insert(conn, "fit_sets", parsed["sets"], activity_id)
+        _insert(conn, "fit_splits", parsed.get("splits") or [], activity_id)
+        rr = parsed.get("rr") or []
+        if rr:
+            conn.execute("INSERT OR REPLACE INTO fit_rr(activity_id, beats, artifact_pct, rr_ms) VALUES(?,?,?,?)",
+                         (activity_id, len(rr), m.get("rr_artifact_pct"),
+                          json.dumps([int(round(x * 1000)) for x in rr])))
+        _insert(conn, "fit_dfa", m.pop("_dfa_windows", None) or [], activity_id)
         conn.execute("DELETE FROM fit_errors WHERE activity_id=?", (activity_id,))
 
 
@@ -148,6 +203,12 @@ def _describe(parsed: dict, m: dict) -> str:
         parts.append(f"Zieltempo {m['target_hit_pct']:.0f} % von {m['target_laps']} Runden")
     if m.get("hr_recovery_60s") is not None:
         parts.append(f"Pulserholung {m['hr_recovery_60s']:.0f}/min")
+    if m.get("perf_cond_end") is not None:
+        parts.append(f"Leistungszustand {m.get('perf_cond_start') or 0:+d}→{m['perf_cond_end']:+d}")
+    if m.get("vt1_hr"):
+        parts.append(f"VT1 ~{m['vt1_hr']:.0f} bpm (DFA-α1)")
+    elif m.get("rr_beats"):
+        parts.append(f"{m['rr_beats']} RR-Schläge")
     return " | ".join(parts)
 
 
@@ -168,23 +229,30 @@ def process_file(store: Store, activity_id: int, path: Path) -> bool:
         return False
 
 
-def process_pending(store: Store, data_dir: Path) -> int:
-    """Wertet alle FIT-Dateien aus, die noch nicht (oder mit alter Version) ausgewertet sind."""
+def process_pending(store: Store, data_dir: Path, only_new: bool = False, limit: int | None = None,
+                    pause_s: float = 0.0) -> int:
+    """Wertet FIT-Dateien aus, die noch nicht (oder mit alter Version) ausgewertet sind.
+
+    only_new=True: nur Dateien ohne jede Auswertung (neue Einheiten); das Neu-Auswerten nach einem
+    Parser-Update übernimmt reparse_worker im Hintergrund, damit der Sync nicht stundenlang wartet."""
+    version_cond = "s.activity_id IS NULL" if only_new else "(s.activity_id IS NULL OR s.parser_version < ?)"
+    params = () if only_new else (PARSER_VERSION,)
     rows = store.conn.execute(
-        """
+        f"""
         SELECT a.activity_id, a.fit_path FROM activities a
         LEFT JOIN fit_sessions s ON s.activity_id = a.activity_id
         LEFT JOIN fit_errors e ON e.activity_id = a.activity_id
         WHERE a.fit_path IS NOT NULL
-          AND (s.activity_id IS NULL OR s.parser_version < ?)
+          AND {version_cond}
           AND (e.activity_id IS NULL OR e.parser_version < ?)
-        ORDER BY a.start_local
+        ORDER BY a.start_local DESC
+        {"LIMIT " + str(int(limit)) if limit else ""}
         """,
-        (PARSER_VERSION, ERROR_RETRY_VERSION),
+        (*params, ERROR_RETRY_VERSION),
     ).fetchall()
     if not rows:
         return 0
-    log.info("FIT-Auswertung: %d Dateien offen", len(rows))
+    log.info("FIT-Auswertung: %d Dateien %s", len(rows), "neu" if only_new else "offen")
     done = 0
     started = time.monotonic()
     for i, (aid, rel) in enumerate(rows, 1):
@@ -193,5 +261,43 @@ def process_pending(store: Store, data_dir: Path) -> int:
             continue
         log.info("[%d/%d] %s", i, len(rows), rel)
         done += process_file(store, aid, path)
+        if pause_s:
+            time.sleep(pause_s)
     log.info("FIT-Auswertung fertig: %d Dateien in %.0f s", done, time.monotonic() - started)
     return done
+
+
+def outdated(store: Store) -> int:
+    return store.conn.execute(
+        "SELECT COUNT(*) FROM fit_sessions WHERE parser_version < ?", (PARSER_VERSION,)).fetchone()[0]
+
+
+def reparse_worker(db_file: Path, data_dir: Path) -> None:
+    """Hintergrund: alle Dateien mit alter Parser-Version neu auswerten (neueste zuerst), in kleinen
+    Stücken mit Pausen, damit Sync und MCP-Server flüssig bleiben."""
+    store = Store(db_file)
+    init(store)
+    total = outdated(store)
+    if not total:
+        return
+    log.info("Neu-Auswertung (Parser-Version %d): %d Dateien, läuft im Hintergrund", PARSER_VERSION, total)
+    started = time.monotonic()
+    while True:
+        rows = store.conn.execute(
+            """SELECT a.activity_id, a.fit_path FROM fit_sessions s JOIN activities a USING(activity_id)
+               WHERE s.parser_version < ? AND a.fit_path IS NOT NULL ORDER BY a.start_local DESC LIMIT 25""",
+            (PARSER_VERSION,)).fetchall()
+        rows = [(aid, rel) for aid, rel in rows if (data_dir / rel).exists()]
+        if not rows:
+            break
+        for aid, rel in rows:
+            if not process_file(store, aid, data_dir / rel):
+                # Fehler: Version trotzdem hochsetzen, sonst Endlosschleife; Fehler steht in fit_errors
+                store.conn.execute("UPDATE fit_sessions SET parser_version=? WHERE activity_id=?",
+                                   (PARSER_VERSION, aid))
+                store.conn.commit()
+            time.sleep(0.3)
+        left = outdated(store)
+        log.info("Neu-Auswertung: noch %d von %d Dateien (%.0f min)", left, total,
+                 (time.monotonic() - started) / 60)
+    log.info("Neu-Auswertung fertig: %d Dateien in %.0f min", total, (time.monotonic() - started) / 60)

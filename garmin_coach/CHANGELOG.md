@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.15.0
+- **Health Status** (Garmin): täglicher Abgleich von HRV, Ruhepuls, SpO2, Hauttemperatur und Atmung mit dem
+  persönlichen Basisbereich, als Tageswert `daily_raw` source `health_status` plus Historie, soweit Garmin sie
+  hat. `daily_metrics` zeigt `health_status` und `health_ausserhalb`.
+- **Aktivitäts-Details** (Tabelle `activity_detail`): Stamina bei Start/Ende/Minimum, Impact Load,
+  Workout-Erfüllung, RPE/Gefühl, min. HF – für neue Einheiten sofort, die Historie in Stücken von 300.
+- **FTP Laufen und W/kg als Verlauf** seit 2022 (Tabelle `power_history`).
+- **Tagesverlauf Puls und Stress** (Tabellen `intraday_raw`, `intraday_day`): Rohkurven (HF alle 2 min,
+  Stress alle 3 min) und daraus Stundenwerte, Wach-Ruhepuls, Stress im Wachzustand ohne Training, Abend vor dem
+  Einschlafen, Schlaf-HF und Erholung nach jeder Einheit (HF 30/60/120 min danach). Historie rückwärts, bis
+  Garmin nichts mehr liefert. Neues Werkzeug `tagesverlauf`.
+- **FIT-Parser Version 2**: GPS (lat/lon), Leistungszustand (Performance Condition) und Stamina je Sekunde,
+  Garmin-Abschnitte (`fit_splits`), Pulszonen je Runde, Stamina/Impact Load je Einheit, RR-Intervalle
+  (`fit_rr`) mit **DFA-α1** je 2-min-Fenster (`fit_dfa`) und Schätzung von **VT1/VT2** (aerobe/anaerobe
+  Schwelle) – nur mit Brustgurt und „HFV aufzeichnen“ auf der Uhr. Alle vorhandenen Dateien werden im
+  Hintergrund neu ausgewertet (neueste zuerst); neue Einheiten weiterhin sofort.
+- Neues Werkzeug `schwellen_verlauf` (FTP Laufen, W/kg, VT1/VT2, Leistungszustand, Laktat-HF je Woche).
+- `get_activity` hat einen Block `zusatz`, `list_activities` die Felder `leistungszustand_ende`,
+  `stamina_ende_pct`, `vt1_hf`, `review_data` einen Block `zusatz`, `data_overview` den Block `zusatzdaten`,
+  `get_activity_timeseries` die Felder perf_cond, stamina_pot, stamina_avail, lat, lon.
+- HA-Sensoren: `health_status`, `tagesverlauf_heute`, `tagesverlauf_gestern`, `tagesmarker` (90 Tage),
+  `laufleistung` (52 Wochen FTP/W/kg/VT1), `aerobe_schwelle`; `letzte_aktivitaet` mit Stamina,
+  Leistungszustand, Impact Load und Erholung danach.
+
 ## 0.14.2
 - fit_inspect: Datenbankzugriff korrigiert; weitere Erkundungsaufträge.
 
