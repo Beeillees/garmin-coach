@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.15.3
+- Health Status: Hauttemperatur in °F (doppelt) ausgeblendet; Reihenfolge der Zusatzdaten (Details zuletzt).
+
 ## 0.15.2
 - Historie der Aktivitäts-Details und des Tagesverlaufs wird zusätzlich im Hintergrund nachgeladen
   (kleine Stücke mit Pausen), nicht nur beim vollen Sync zweimal am Tag.

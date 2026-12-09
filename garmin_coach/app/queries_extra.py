@@ -41,7 +41,9 @@ def health_compact(hs) -> dict:
         return {}
     out, outside = {}, []
     for m in hs.get("metrics") or []:
-        key = HS_TYPES.get(m.get("type"), (m.get("type") or "").lower())
+        if m.get("type") not in HS_TYPES:  # z. B. SKIN_TEMP_F (dasselbe in °F)
+            continue
+        key = HS_TYPES[m["type"]]
         st = HS_STATUS.get(m.get("status"), (m.get("status") or "").lower() or None)
         if m.get("value") is None and not st:
             continue
