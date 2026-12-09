@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.2
+- Historie der Aktivitäts-Details und des Tagesverlaufs wird zusätzlich im Hintergrund nachgeladen
+  (kleine Stücke mit Pausen), nicht nur beim vollen Sync zweimal am Tag.
+- DOCS: neue Tabellen, Spalten und Werkzeuge.
+
 ## 0.15.1
 - Wochenhistorie und HA-Sensoren mit längerer Abfragezeit (während der Neu-Auswertung brach die Historie ab).
 - HA-Sensor `datenstand`: Fortschritt der Neu-Auswertung und Stand aller Zusatzdaten.

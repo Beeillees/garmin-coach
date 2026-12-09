@@ -66,6 +66,10 @@ CREATE TABLE IF NOT EXISTS extras_state (
 # Wie viel Historie pro vollem Sync nachgeladen wird
 DETAIL_BATCH = 300          # Aktivitäts-Details (ein Abruf je Einheit)
 INTRADAY_BATCH_DAYS = 120   # Tage Tagesverlauf (zwei Abrufe je Tag)
+# Historie im Hintergrund-Thread: Stückgröße und Pause zwischen den Stücken
+BG_DETAIL_BATCH = 40
+BG_INTRADAY_DAYS = 15
+BG_PAUSE_S = 20
 INTRADAY_STOP_EMPTY = 21    # so viele leere Tage am Stück: Garmin hat ab hier nichts mehr
 HISTORY_START = date(2022, 1, 1)
 HEALTH_CHUNK_DAYS = 28
@@ -244,7 +248,8 @@ def sync_intraday(g, store: Store, days_back: int, history_batch: int = INTRADAY
     """Letzte Tage (immer die jüngsten neu) plus ein Stück Historie rückwärts. Rückgabe: geänderte Tage."""
     today = date.today()
     changed = []
-    for d in _days(today - timedelta(days=max(days_back, 1) - 1), today):
+    recent_days = list(_days(today - timedelta(days=days_back - 1), today)) if days_back > 0 else []
+    for d in recent_days:
         day = d.isoformat()
         recent = (today - d).days < REFRESH_RECENT_DAYS
         have = store.conn.execute("SELECT COUNT(*) FROM intraday_raw WHERE day=? AND data IS NOT NULL",
@@ -310,3 +315,37 @@ def run(g, store: Store, days_back: int, full: bool) -> dict:
         except Exception as e:
             log.error("Zusatzdaten %s fehlgeschlagen: %s", name, e)
     return out
+
+
+def _details_open(store: Store) -> int:
+    return store.conn.execute("SELECT COUNT(*) FROM activities a LEFT JOIN activity_detail d USING(activity_id) "
+                              "WHERE d.activity_id IS NULL").fetchone()[0]
+
+
+def backfill_worker(get_client, db_file) -> None:
+    """Hintergrund: Historie der Aktivitäts-Details und des Tagesverlaufs nachladen, in kleinen Stücken
+    mit Pausen, bis alles da ist. Der volle Sync lädt zusätzlich größere Stücke."""
+    import intraday
+    store = Store(db_file)
+    init(store)
+    while get_client() is None:
+        time.sleep(30)
+    time.sleep(600)  # erst den Start-Sync durchlaufen lassen
+    log.info("Historie Zusatzdaten: Nachladen im Hintergrund gestartet (%d Einheiten ohne Details)",
+             _details_open(store))
+    while True:
+        g = get_client()
+        try:
+            n_det = sync_activity_details(g, store, BG_DETAIL_BATCH) if _details_open(store) else 0
+            changed = []
+            if _state(store, "intraday_history_done") != "1":
+                changed = sync_intraday(g, store, 0, BG_INTRADAY_DAYS)
+                intraday.rebuild(store, changed)
+        except Exception as e:
+            log.warning("Historie Zusatzdaten: %s (neuer Versuch in 10 min)", e)
+            time.sleep(600)
+            continue
+        if not n_det and _state(store, "intraday_history_done") == "1":
+            log.info("Historie Zusatzdaten vollständig")
+            return
+        time.sleep(BG_PAUSE_S)

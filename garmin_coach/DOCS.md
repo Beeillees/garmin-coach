@@ -35,6 +35,13 @@ Die Daten werden nie gelöscht. Der Ordner liegt im Backup von Home Assistant, w
 | `coach_reports` | Berichte des Coaches (Morgen, Training, Abend, Woche, Monat) mit Kurzfassung, Zeitraum und Brunos Rückmeldung (`feedback`) |
 | `diary` | Trainingstagebuch: Zeitpunkt (morgens, nach_einheit, tagsueber, abends), Beine, Energie, Motivation, Infekt (Grad 0–3 und Text), Schmerzen als JSON-Liste mit fester Körperstelle, Seite und Stärke, Kontext-Stichworte, Verpflegung (Gesamtmenge und pro Stunde), Treppen-Stockwerke laut Gerät, Zusammenfassung (`text`) und Brunos Eingabe im Wortlaut (`original`) |
 | `activity_weather` | Wetter je Einheit draußen: Temperatur (Mittel, Spanne, gefühlt), Luftfeuchte, Wind, Böen, Niederschlag, Schnee, Wetterlage, Extremwetter; aus Open-Meteo-Stundenwerten und der Garmin-Wetterstation, Rohdaten in `garmin`/`openmeteo` |
+| `activity_detail` | Ab 0.15: Detailwerte je Einheit aus Garmin Connect (summaryDTO als JSON): Stamina Start/Ende/Minimum, Impact Load, Workout-Erfüllung, RPE/Gefühl, min. HF |
+| `power_history` | Ab 0.15: FTP Laufen (W) und W/kg je Tag seit 2022 |
+| `intraday_raw` | Ab 0.15: Tagesverlauf als Rohdaten: `hr` (Puls alle 2 min), `stress` (alle 3 min, mit Body Battery) |
+| `intraday_day` | Ab 0.15: daraus je Tag Stundenwerte und Marker (wach, Schlaf, Abend, Erholung nach Einheiten) |
+| `fit_splits` | Ab 0.15: Abschnitte der Uhr (Lauf/Geh/Steig, Intervalle) |
+| `fit_rr`, `fit_dfa` | Ab 0.15: RR-Intervalle (ms) und DFA-α1 je 2-min-Fenster (nur mit Brustgurt und „HFV aufzeichnen“) |
+| `probe_results` | Ergebnisse der Erkundungsaufträge (`probe_jobs.json`) |
 | `mcp_log` | Protokoll der Abfragen von Claude (90 Tage) |
 | `sync_log` | Protokoll der Sync-Läufe (`kind`: voll oder schnell) |
 
@@ -53,6 +60,17 @@ Die Daten werden nie gelöscht. Der Ordner liegt im Backup von Home Assistant, w
 | `speed_cv_pct` | Tempo-Schwankung. Hoch bei Intervallen, dann ist die Drift nicht aussagekräftig. |
 | `target_hit_pct`, `target_laps` | Anteil der Belastungsrunden im Zieltempo-Bereich eines geplanten Trainings |
 | `hr_recovery_60s` | Mittlerer Pulsabfall in den ersten 60 s der Trabpausen |
+| `perf_cond_start/end/min/max` | Ab 0.15: Leistungszustand (Performance Condition) der Fenix, erster/letzter/kleinster/größter Wert |
+| `stamina_start/end/min`, `impact_load` | Ab 0.15: Stamina in % und Impact Load aus der FIT-Datei |
+| `rr_beats`, `rr_artifact_pct`, `dfa_windows`, `dfa_alpha1_median` | Ab 0.15: RR-Intervalle und DFA-α1 |
+| `vt1_hr/speed/power`, `vt2_hr/speed/power`, `vt1_r2` | Ab 0.15: geschätzte aerobe (α1 = 0,75) und anaerobe Schwelle (α1 = 0,50), Güte der Anpassung |
+
+Ab Parser-Version 2 hat `fit_records` zusätzlich `lat`, `lon` (Grad), `perf_cond`, `stamina_pot`,
+`stamina_avail`. Nach dem Update werden alle FIT-Dateien im Hintergrund neu ausgewertet (neueste zuerst).
+
+**RR-Intervalle aufzeichnen:** Die Fenix speichert Herzschlag-Abstände nur, wenn in den Einstellungen
+der Uhr die HFV-Aufzeichnung („HFV aufzeichnen“ bzw. „Log HRV“) aktiviert ist, und brauchbar nur mit
+Brustgurt (HRM Pro Plus). Mit optischem Sensor am Arm wird DFA-α1 nicht berechnet.
 
 ## Trainings auf die Uhr (ab 0.9.0)
 
@@ -102,6 +120,9 @@ ist normal.
 | `set_bewertung` | Bewertung einer Einheit gegen die Vorgabe setzen oder korrigieren (⏫/✅/◐/❌), auch für ausgefallene Einheiten |
 | `review_data` | Alle Daten für einen Wochen- oder Monatsrückblick in einem Abruf |
 | `sync_now` | Sofort-Sync (`schnell` oder `voll`) und auf das Ergebnis warten |
+| `tagesverlauf` | Ab 0.15: Puls und Stress je Stunde, Wach-Ruhepuls, Abend vor dem Schlafen, Erholung nach Einheiten |
+| `schwellen_verlauf` | Ab 0.15: FTP Laufen, W/kg, VT1/VT2 (DFA-α1), Leistungszustand und Laktat-HF je Woche |
+| `fit_inspect`, `garmin_probe` | Erkunden: Inhalt einer FIT-Datei bzw. Rohantwort einer Garmin-Abfrage (nur lesend) |
 | `describe_schema`, `query_sql` | Freie, schreibgeschützte SQL-Abfragen |
 
 ## Sensoren in Home Assistant
@@ -115,6 +136,9 @@ Ab 0.8.0 legt die Integration "Garmin Coach" Sensoren `sensor.garmin_coach_*` an
   Schlafenszeit), Atemfrequenz, Hauttemperatur, SpO2, Schritte, Intensitätsminuten.
 - **Leistung:** Trainingsstatus, akute Last, VO2max, Laktatschwelle (HF, Pace), FTP,
   Endurance und Hill Score, Wettkampfprognosen, Running Tolerance, Gewicht.
+- **Ab 0.15:** Health Status (Abweichungen vom Basisbereich, 28 Tage), Tagesverlauf heute/gestern
+  (Stundenwerte), Tagesmarker (90 Tage), Laufleistung (FTP/W/kg/VT1 je Woche, 52 Wochen), aerobe
+  Schwelle (VT1), Datenstand der Zusatzdaten. Dashboard-Tab „Neue Daten“.
 - **Sonstiges:** letzte Aktivität (Werte aus der FIT-Auswertung als Attribute), letzter
   Tagebucheintrag, letzter Sync.
 - **Berichte des Coaches:** letzter Morgen-, Abend-, Trainings-, Wochen- und Monatsbericht

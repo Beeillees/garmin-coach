@@ -290,6 +290,7 @@ def main() -> None:
 
     _thread("sync", sync_worker, opts)
     _thread("reparse", fit_store.reparse_worker, DB_FILE, DATA_DIR)
+    _thread("backfill", extras.backfill_worker, lambda: workouts._client, DB_FILE)
 
     if not opts.get("mcp_enabled", True):
         log.info("MCP-Server ist in den Einstellungen deaktiviert")
