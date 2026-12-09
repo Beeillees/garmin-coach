@@ -21,6 +21,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 import history
+import probe
 import queries
 import scheduler
 import stepmill
@@ -31,7 +32,7 @@ log = logging.getLogger("garmin_coach.mcp")
 PORT = 8099
 PATH = "/mcp"
 STATE_PATH = "/ha/state"
-VERSION = "0.13.1"
+VERSION = "0.14.0"
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
                             open_world_hint=False)
@@ -586,6 +587,26 @@ def query_sql(sql: str) -> dict:
     Treppen-Einheit). Erst describe_schema aufrufen, wenn Spalten unklar sind.
     """
     return _call("query_sql", queries.run_sql, sql=sql)
+
+
+# --- Erkunden ------------------------------------------------------------------
+
+@server.tool(annotations=READ_ONLY)
+def fit_inspect(activity_id: int, message: str | None = None, limit: int = 3) -> dict:
+    """Was steht wirklich in einer FIT-Datei? Ohne message: alle Nachrichtentypen mit Anzahl,
+    Feldnamen, unbekannte Felder (unknown_*, mit Beispielwert) und Entwicklerfelder (Connect IQ).
+    Mit message (z. B. 'hrv', 'record', 'session', 'split'): die ersten `limit` Nachrichten komplett.
+    Zum Prüfen neuer Datenquellen; die Auswertung selbst steht in fit_sessions/fit_laps/fit_records."""
+    return _call("fit_inspect", probe.fit_inspect, activity_id=activity_id, message=message,
+                 limit=max(1, min(limit, 20)))
+
+
+@server.tool(annotations=READ_ONLY)
+async def garmin_probe(method: str, args: dict | None = None) -> dict:
+    """Rohabruf aus Garmin Connect über die garminconnect-Bibliothek, nur lesende Methoden (get_*),
+    z. B. method='get_health_status_range', args={'start': '2026-12-01', 'end': '2026-12-09'}.
+    Zum Erkunden neuer Datenquellen; nichts wird gespeichert."""
+    return await asyncio.to_thread(_call, "garmin_probe", probe.garmin_probe, method=method, args=args)
 
 
 # --- StepMill ------------------------------------------------------------------

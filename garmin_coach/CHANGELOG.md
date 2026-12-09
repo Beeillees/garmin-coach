@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.0
+- garminconnect 0.3.20 → 0.3.22 (neu u. a. Health Status, Stamina je Einheit, Connect-IQ-Felder).
+- Neue Erkundungs-Werkzeuge (rein lesend): `fit_inspect(activity_id, message)` zeigt Nachrichtentypen,
+  Felder, unbekannte Felder und Entwicklerfelder einer FIT-Datei; `garmin_probe(method, args)` ruft eine
+  get_*-Methode der Bibliothek auf und liefert die Rohantwort. Grundlage für die nächsten Ausbaustufen.
+
 ## 0.13.1
 - StepMill-Stockwerke: Im Profil Treppensteigen zählt die Uhr übers Barometer 1–3 Stockwerke, damit galt
   die Einheit als „schon eingetragen“ und wurde übersprungen (04.12.2026: 1 statt 270). Ein Connect-Wert
