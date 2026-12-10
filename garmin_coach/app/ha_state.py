@@ -402,19 +402,33 @@ def _extra_sensors(c, today: str) -> list:
                      "ORDER BY day DESC LIMIT 28").fetchall()
     if rows:
         cur = qx.health_compact(_loads(rows[0]["data"]))
-        keys = ["hrv", "ruhepuls", "spo2", "hauttemperatur", "atmung"]
         lage_num = {"im_bereich": 0, "darueber": 1, "darunter": -1}
-        hist = []
-        for r in reversed(rows):
-            h = qx.health_compact(_loads(r["data"])).get("werte") or {}
-            hist.append([r["day"], *[lage_num.get((h.get(k) or {}).get("lage")) for k in keys]])
+        parsed = [(r["day"], qx.health_compact(_loads(r["data"])).get("werte") or {}) for r in reversed(rows)]
+        # nur Werte, die im Zeitraum überhaupt gemessen wurden (SpO2 ist meist aus)
+        keys = [k for k in ["hrv", "ruhepuls", "hauttemperatur", "atmung", "spo2"]
+                if any(k in h for _, h in parsed)]
+        hist = [[d, *[lage_num.get((h.get(k) or {}).get("lage")) for k in keys]] for d, h in parsed]
         out.append(S("health_status", "Health Status", len(cur.get("ausserhalb") or []), None, None, M,
                      "mdi:shield-heart-outline", {
                          "tag": rows[0]["day"], "werte": cur.get("werte"), "ausserhalb": cur.get("ausserhalb"),
                          "spalten": keys, "tage": hist,
                          "hinweis": "Zustand = Anzahl Werte außerhalb des Basisbereichs (0 = alles normal). "
-                                    "tage: 0 im Bereich, 1 darüber, -1 darunter.",
+                                    "tage: 0 im Bereich, 1 darüber, -1 darunter, leer = nicht gemessen.",
                      }))
+    # Herz und Stress: Tageswerte für Monat bis Jahr (Attribut 'verlauf' wird nicht aufgezeichnet)
+    start = (date.fromisoformat(today) - timedelta(days=400)).isoformat()
+    hv = qx.herz_verlauf(c, start, today)
+    if hv:
+        last = dict(zip(qx.HERZ_SPALTEN, hv[-1]))
+        out.append(S("herz_stress", "Herz und Stress", last.get("ruhepuls"), "bpm", None, M, "mdi:heart-pulse", {
+            "tag": last["tag"], "heute": last, "spalten": qx.HERZ_SPALTEN, "verlauf": hv,
+            "hinweis": "Tageswerte von Garmin seit 2022; wach_hf_min, abend_hf, stress_wach, stress_abend aus dem "
+                       "Tagesverlauf (Garmin liefert Minutenwerte nur rund 4 Monate rückwirkend).",
+        }))
+    pv = qx.prognosen_verlauf(c, (date.fromisoformat(today) - timedelta(days=400)).isoformat())
+    if pv:
+        out.append(S("prognosen", "Wettkampfprognosen Verlauf", len(pv), None, None, None, "mdi:flag-checkered", {
+            "spalten": ["tag", "5k_s", "10k_s", "hm_s", "m_s"], "verlauf": pv, "aktuell": pv[-1]}))
     # Tagesverlauf heute und gestern
     for key, name, d in (("tagesverlauf_heute", "Tagesverlauf heute", today),
                          ("tagesverlauf_gestern", "Tagesverlauf gestern",

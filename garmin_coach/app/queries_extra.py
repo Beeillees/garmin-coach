@@ -7,8 +7,9 @@ from statistics import median
 
 HS_TYPES = {"HRV": "hrv", "HR": "ruhepuls", "SPO2": "spo2", "SKIN_TEMP_C": "hauttemperatur",
             "RESPIRATION": "atmung"}
-HS_STATUS = {"IN_RANGE": "im_bereich", "ABOVE_RANGE": "darueber", "BELOW_RANGE": "darunter",
-             "HIGH": "darueber", "LOW": "darunter", "UNKNOWN": None}
+HS_STATUS = {"IN_RANGE": "im_bereich", "ABOVE": "darueber", "BELOW": "darunter",
+             "ABOVE_RANGE": "darueber", "BELOW_RANGE": "darunter", "HIGH": "darueber", "LOW": "darunter",
+             "UNKNOWN": None}
 
 
 def _loads(v):
@@ -45,7 +46,7 @@ def health_compact(hs) -> dict:
             continue
         key = HS_TYPES[m["type"]]
         st = HS_STATUS.get(m.get("status"), (m.get("status") or "").lower() or None)
-        if m.get("value") is None and not st:
+        if m.get("value") is None or not st:  # nicht gemessen (z. B. SpO2 aus)
             continue
         out[key] = _clean({"wert": m.get("value"), "basis": [m.get("baselineLowerLimit"), m.get("baselineUpperLimit")]
                            if m.get("baselineUpperLimit") else None, "lage": st})
@@ -306,3 +307,64 @@ def period_block(c, start: str, end: str) -> dict:
         out["ftp_laufen_w"] = p[0]
         out["w_kg"] = round(p[1], 2) if p[1] else None
     return _clean(out)
+
+
+# --- Herz und Stress: Tageswerte über lange Zeiträume ------------------------------
+
+HERZ_SPALTEN = ["tag", "ruhepuls", "hf_min_tag", "hf_max_tag", "schlaf_hf_min", "schlaf_hf_avg", "wach_hf_min",
+                "abend_hf", "stress_tag", "stress_schlaf", "stress_wach", "stress_abend", "stress_hoch_min",
+                "stress_ruhe_min", "bb_max", "bb_min", "hrv_nacht"]
+
+
+def _sleep_hr_min(sleep):
+    vals = [p.get("value") for p in (sleep or {}).get("sleepHeartRate") or []
+            if isinstance(p, dict) and isinstance(p.get("value"), (int, float)) and p["value"] > 0]
+    return min(vals) if vals else None
+
+
+def herz_verlauf(c, start: str, end: str) -> list:
+    """Eine Zeile je Tag (Spalten HERZ_SPALTEN). Garmins Tageswerte reichen bis 2022 zurück; Werte aus
+    dem Tagesverlauf (wach, Abend) erst, seit Garmin die Minutenwerte liefert (rund 4 Monate rückwirkend)."""
+    raw = {}
+    for day, source, data in c.execute(
+            "SELECT day, source, data FROM daily_raw WHERE day BETWEEN ? AND ? "
+            "AND source IN ('user_summary','sleep','hrv') AND data IS NOT NULL", (start, end)):
+        raw.setdefault(day, {})[source] = _loads(data)
+    intr = intraday_map(c, start, end)
+    rows = []
+    for day in sorted(set(raw) | set(intr)):
+        us, sl, hv = (raw.get(day, {}).get(k) or {} for k in ("user_summary", "sleep", "hrv"))
+        dto = sl.get("dailySleepDTO") or {}
+        i = intr.get(day) or {}
+        w, ab, sch = i.get("wach") or {}, i.get("abend") or {}, i.get("schlaf") or {}
+        mins = lambda s: round(s / 60) if isinstance(s, (int, float)) and s >= 0 else None
+        stress = us.get("averageStressLevel")
+        row = [day, us.get("restingHeartRate"), us.get("minHeartRate"), us.get("maxHeartRate"),
+               sch.get("hf_min") or _sleep_hr_min(sl), dto.get("avgHeartRate") or sch.get("hf_avg"),
+               w.get("hf_min"), ab.get("hf_avg"),
+               stress if isinstance(stress, (int, float)) and stress >= 0 else None, dto.get("avgSleepStress"),
+               w.get("stress_avg"), ab.get("stress_avg"), mins(us.get("highStressDuration")),
+               mins(us.get("restStressDuration")), us.get("bodyBatteryHighestValue"),
+               us.get("bodyBatteryLowestValue"), (hv.get("hrvSummary") or {}).get("lastNightAvg")]
+        row = [round(x, 1) if isinstance(x, float) else x for x in row]
+        if any(x is not None for x in row[1:]):
+            rows.append(row)
+    return rows
+
+
+def prognosen_verlauf(c, start: str) -> list:
+    """[tag, 5k_s, 10k_s, hm_s, m_s] je Tag aus dem Garmin-Verlauf (Jahresstücke) plus den täglichen
+    Schnappschüssen."""
+    out = {}
+    for data, in c.execute("SELECT data FROM garmin_snapshots WHERE source='race_predictions_history' "
+                           "AND data IS NOT NULL"):
+        for e in _loads(data) or []:
+            d = (e.get("calendarDate") or e.get("fromCalendarDate") or "")[:10]
+            if d and d >= start:
+                out[d] = [e.get("time5K"), e.get("time10K"), e.get("timeHalfMarathon"), e.get("timeMarathon")]
+    for day, data in c.execute("SELECT day, data FROM garmin_snapshots WHERE source='race_predictions' "
+                               "AND data IS NOT NULL AND day >= ?", (start,)):
+        e = _loads(data) or {}
+        if e.get("time5K"):
+            out[day] = [e.get("time5K"), e.get("time10K"), e.get("timeHalfMarathon"), e.get("timeMarathon")]
+    return [[d, *v] for d, v in sorted(out.items()) if any(v)]

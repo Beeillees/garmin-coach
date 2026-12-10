@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.15.4
+- Health Status: Garmin meldet „ABOVE“/„BELOW“ – das wurde bisher als „keine Daten“ angezeigt. Nicht gemessene
+  Werte (SpO2) fallen aus Tabelle und Verlauf.
+- HA-Sensor `herz_stress`: Tageswerte für 400 Tage (Ruhepuls, Tages-HF min/max, Schlaf-HF min/Ø, Wach-HF min,
+  Abend-HF, Stress Tag/Schlaf/wach/Abend, Minuten hoher Stress/Ruhe, Body Battery, HRV) im Attribut `verlauf`.
+- HA-Sensor `prognosen`: Wettkampfprognosen (5 km bis Marathon) je Tag, 400 Tage.
+
 ## 0.15.3
 - Health Status: Hauttemperatur in °F (doppelt) ausgeblendet; Reihenfolge der Zusatzdaten (Details zuletzt).
 
