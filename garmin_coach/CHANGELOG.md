@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.6
+- `set_floors` kann jetzt auch die **Höhenmeter** (Anstieg, `elevationGain`) einer StepMill-Einheit in Connect
+  eintragen: `hoehenmeter` in Metern oder `nur_hoehenmeter=True` (dann `hm_gesamt` aus der FIT-Datei). Gleiches
+  Verfahren wie bei den Stockwerken (vollständiges summaryDTO, danach Kontrolle), Protokoll in
+  `stepmill_elevation`. Nur von Hand: erst testen, ob Höhenmeter-Challenges das mitzählen.
+
 ## 0.15.5
 - **Speicher wuchs stetig** (seit 0.15.4 rund 180 → 310 MB in einer Woche, erst ein Neustart setzte ihn zurück):
   - HA-Sensor `herz_stress`: Die Integration fragt alle 10 Minuten 400 Tage ab; dabei wurde jedes Mal das

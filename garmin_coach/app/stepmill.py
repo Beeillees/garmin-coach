@@ -44,6 +44,16 @@ CREATE TABLE IF NOT EXISTS stepmill_floors (
     error TEXT,
     at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS stepmill_elevation (
+    activity_id INTEGER PRIMARY KEY,
+    meters REAL,
+    before REAL,
+    after REAL,
+    status TEXT NOT NULL,
+    quelle TEXT NOT NULL,
+    error TEXT,
+    at TEXT NOT NULL
+);
 """
 
 
@@ -151,3 +161,68 @@ def set_floors_manual(g, store, activity_id: int, floors: int | None = None) -> 
         raise
     _save(store, activity_id, floors, res, "manuell")
     return {"activity_id": activity_id, **res}
+
+
+# --- Höhenmeter (elevationGain) ----------------------------------------------------
+# Test ab 0.15.6: Zählen Höhenmeter-Challenges in der Garmin-App die StepMill mit, wenn die Höhenmeter
+# der Aktivität in Connect stehen? Deshalb vorerst nur von Hand (set_floors mit hoehenmeter),
+# nicht automatisch nach dem Sync.
+MAX_HM = 5000
+
+
+def _elev_of(detail: dict):
+    s = (detail or {}).get("summaryDTO") or {}
+    v = s.get("elevationGain", (detail or {}).get("elevationGain"))
+    return round(float(v), 1) if isinstance(v, (int, float)) else None
+
+
+def write_elevation(g, activity_id: int, meters: float) -> dict:
+    """Trägt `meters` als Anstieg (elevationGain) in Garmin Connect ein und prüft mit zweitem Abruf.
+    Vollständiges summaryDTO, nur elevationGain geändert (Stockwerke & Co. bleiben)."""
+    if not isinstance(meters, (int, float)) or not 0 < meters <= MAX_HM:
+        raise ValueError(f"Höhenmeter {meters!r} unplausibel (1–{MAX_HM})")
+    meters = round(float(meters), 1)
+    detail = g.get_activity(activity_id)
+    before = _elev_of(detail)
+    summary = dict(detail.get("summaryDTO") or {})
+    summary["elevationGain"] = meters
+    g.update_activity(activity_id, {"summaryDTO": summary})
+    after = _elev_of(g.get_activity(activity_id))
+    ok = after is not None and abs(after - meters) < 1
+    return {"status": "ok" if ok else "nicht_uebernommen", "vorher": before, "nachher": after,
+            "gesendet": meters}
+
+
+def _save_elev(store, activity_id: int, meters, res: dict, quelle: str, error: str | None = None) -> None:
+    store.conn.execute(
+        "INSERT OR REPLACE INTO stepmill_elevation(activity_id, meters, before, after, status, quelle, error, at) "
+        "VALUES(?,?,?,?,?,?,?,?)",
+        (activity_id, meters, res.get("vorher"), res.get("nachher"), res.get("status", "fehler"),
+         quelle, error, now_iso()),
+    )
+    if res.get("status") == "ok":
+        store.conn.execute(
+            "UPDATE activities SET data = json_set(data, '$.elevationGain', ?) WHERE activity_id = ?",
+            (res.get("nachher"), activity_id),
+        )
+    store.conn.commit()
+
+
+def set_elevation_manual(g, store, activity_id: int, meters: float | None = None) -> dict:
+    """Für das MCP-Werkzeug: Höhenmeter einer Einheit setzen. Ohne `meters` gilt `hm_gesamt` aus der FIT-Datei."""
+    if meters is None:
+        row = store.conn.execute(
+            "SELECT json_extract(data, '$.hm_gesamt') FROM fit_sessions WHERE activity_id = ?",
+            (activity_id,),
+        ).fetchone()
+        if not row or row[0] is None:
+            raise ValueError("Keine StepMill-Höhenmeter (hm_gesamt) in der FIT-Datei, bitte `hoehenmeter` angeben")
+        meters = row[0]
+    meters = round(float(meters), 1)
+    try:
+        res = write_elevation(g, activity_id, meters)
+    except Exception as e:
+        _save_elev(store, activity_id, meters, {"status": "fehler"}, "manuell", repr(e)[:500])
+        raise
+    _save_elev(store, activity_id, meters, res, "manuell")
+    return {"activity_id": activity_id, "feld": "hoehenmeter", **res}
