@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.0
+- **Bewertung nach Brunos Logik** (Coach-Supervision 16.12.2026): ⏫ = genailt, ✅ = solide Mitte, ◐ = gescheit
+  gekürzt bzw. HF-Band/Pace knapp verfehlt, ❌ = verfehlt. „Mehr/härter als vorgegeben“ ist kein ⏫ mehr, sondern
+  wird über das neue Feld `ausreisser` markiert. Für die Quote zählen nur Qualitätseinheiten (Schwelle, Berg,
+  Long Run, Hyrox, Samstagsblock als eine Einheit).
+- **Preis-Prognose und Kalibrierung**: neue Felder `prognose` und `prognose_treffer` (getroffen / unterschaetzt /
+  ueberschaetzt) in `activity_rating`; `save_report` und `set_bewertung` nehmen sie an, `set_bewertung` kann bei
+  einer bestehenden Bewertung auch nur diese Felder ändern.
+- `review_data` → `erfuellung` listet zusätzlich die Ausreißer des Zeitraums und den Prognose-Abgleich.
+- Migration ohne Datenverlust (drei neue Spalten mit Standardwerten).
+
 ## 0.15.7
 - StepMill-Höhenmeter jetzt **automatisch**: Nach jeder FIT-Auswertung trägt der Sync neben den Stockwerken auch
   `hm_gesamt` als Anstieg (`elevationGain`) in Connect ein. Gleiche Regeln wie bei den Stockwerken: Einheiten ab

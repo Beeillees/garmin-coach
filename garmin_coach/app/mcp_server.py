@@ -33,7 +33,7 @@ log = logging.getLogger("garmin_coach.mcp")
 PORT = 8099
 PATH = "/mcp"
 STATE_PATH = "/ha/state"
-VERSION = "0.15.7"
+VERSION = "0.16.0"
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
                             open_world_hint=False)
@@ -100,10 +100,16 @@ Empfohlener Einstieg: data_overview, dann list_activities bzw. daily_metrics.
   das Wetter mit einbeziehen.
 - Bewertung je Einheit (Brunos 30/40/30-Regel): Jeder Trainingsbericht setzt per save_report(...,
   bewertung=uebererfuellt|erfuellt|gekuerzt|verfehlt, schluessel=True/False) die Bewertung gegen die
-  Vorgabe des Tages (⏫ mehr/härter als vorgegeben, ✅ erfüllt, ◐ gescheit gekürzt/abgebrochen,
-  ❌ verfehlt/ausgefallen). Schlüsseleinheiten (Schwelle, Berg, Sa-Block, Long Run, Hyrox, Treppe)
-  zählen für die Quote, lockere Läufe mit schluessel=False. Ziel über einen Monat: ~30 % übererfüllt,
-  ~40 % erfüllt, ~30 % nicht geschafft. set_bewertung korrigiert (quelle=bruno, wenn Bruno es sagt) und
+  Vorgabe des Tages nach Brunos Logik verfehlt / Mitte / genailt: ⏫ genailt (Bruno empfindet es so
+  oder klar über der Referenz bei gleicher oder niedrigerer HF), ✅ solide Mitte, ◐ gescheit gekürzt
+  oder HF-Band/Pace knapp verfehlt, ❌ verfehlt/ausgefallen. Mehr oder härter als vorgegeben ist KEIN
+  ⏫, sondern ausreisser=True (Bewertung nach Qualität). Schlüsseleinheiten für die Quote sind nur die
+  Qualitätseinheiten: Schwelle, Berg, Long Run, Hyrox und der Samstagsblock als EINE Einheit (die
+  Treppen-/Laufstunden des Blocks und Freitags-Treppe, Z2, Regeneration mit schluessel=False).
+  Preis-Prognose: Der Morgen-/Abendbericht sagt den Preis einer Schlüsseleinheit vorher; die
+  Trainingsauswertung speichert sie als prognose und gleicht ab (prognose_treffer = getroffen,
+  unterschaetzt = Bruno konnte mehr, ueberschaetzt = es hat mehr gekostet). Ziel über einen Monat:
+  ~30 % genailt, ~40 % Mitte, ~30 % nicht geschafft. set_bewertung korrigiert (quelle=bruno, wenn Bruno es sagt) und
   trägt ausgefallene Schlüsseleinheiten ohne Aufzeichnung ein (day + einheit). review_data liefert
   'erfuellung' (Zeitraum) und bei der Woche 'erfuellung_4_wochen'. Bewertet wird erst ab 01.11.2026
   (vorher keine Vorgaben); ältere Einheiten bleiben bewusst leer – nicht nachträglich schätzen.
@@ -477,7 +483,9 @@ def pending_reports(days: int = 2) -> dict:
 @server.tool(annotations=WRITE)
 def save_report(kind: str, summary: str, activity_id: int | None = None, day: str | None = None,
                 period: str | None = None, ersetzen: bool = False, bewertung: str | None = None,
-                schluessel: bool | None = None, bewertung_grund: str | None = None) -> dict:
+                schluessel: bool | None = None, bewertung_grund: str | None = None,
+                ausreisser: bool | None = None, prognose: str | None = None,
+                prognose_treffer: str | None = None) -> dict:
     """Bericht vermerken. kind: morgen, training (braucht activity_id), abend, woche oder monat.
     period: '2026-W44' bzw. '2026-10' (Standard: der fällige Zeitraum wie in pending_reports).
     Pro Aktivität bzw. Zeitraum nur einmal; ersetzen=True überschreibt den vorhandenen Bericht
@@ -502,27 +510,35 @@ def save_report(kind: str, summary: str, activity_id: int | None = None, day: st
         nächster Monat**, **Beim nächsten Rückblick prüfen**. Ausführlich genug, dass der nächste
         Rückblick darauf aufbaut (bis ca. 2000 Zeichen).
 
-    Nur bei kind=training: bewertung = uebererfuellt (⏫, mehr/härter als die Vorgabe), erfuellt (✅),
-    gekuerzt (◐, gescheit gekürzt oder abgebrochen) oder verfehlt (❌); schluessel = True für
-    Schlüsseleinheiten (Schwelle, Berg, Samstagsblock, Long Run, Hyrox, Treppe), False für lockere
-    Läufe/Regeneration; bewertung_grund = ein kurzer Satz gegen die Vorgabe. Immer mitgeben."""
+    Nur bei kind=training: bewertung = uebererfuellt (⏫ genailt), erfuellt (✅ solide Mitte),
+    gekuerzt (◐ gescheit gekürzt/abgebrochen oder HF-Band bzw. Pace knapp verfehlt) oder verfehlt (❌);
+    mehr/härter als vorgegeben ist kein ⏫, sondern ausreisser=True. schluessel = True nur für
+    Qualitätseinheiten (Schwelle, Berg, Long Run, Hyrox, Samstagsblock als eine Einheit – bei mehreren
+    Teilen nur den letzten Teil), sonst False; bewertung_grund = ein kurzer Satz gegen die Vorgabe.
+    prognose = die Preis-Prognose aus dem Morgen-/Abendbericht (kurz), prognose_treffer = getroffen,
+    unterschaetzt (Bruno konnte mehr) oder ueberschaetzt (es hat mehr gekostet). Immer mitgeben."""
     return _call("save_report", queries.save_report, kind=kind, summary=summary, activity_id=activity_id,
                  day=day, period=period, ersetzen=ersetzen, bewertung=bewertung, schluessel=schluessel,
-                 bewertung_grund=bewertung_grund)
+                 bewertung_grund=bewertung_grund, ausreisser=ausreisser, prognose=prognose,
+                 prognose_treffer=prognose_treffer)
 
 
 @server.tool(annotations=WRITE)
 def set_bewertung(bewertung: str | None = None, activity_id: int | None = None, day: str | None = None,
                   einheit: str | None = None, schluessel: bool | None = None, grund: str | None = None,
-                  quelle: str = "coach", loeschen: bool = False) -> dict:
+                  quelle: str = "coach", loeschen: bool = False, ausreisser: bool | None = None,
+                  prognose: str | None = None, prognose_treffer: str | None = None) -> dict:
     """Bewertung einer Einheit gegen die Vorgabe setzen oder korrigieren (Brunos 30/40/30-Regel).
-    bewertung: uebererfuellt (⏫), erfuellt (✅), gekuerzt (◐ gescheit gekürzt/abgebrochen),
-    verfehlt (❌). Mit activity_id für eine aufgezeichnete Einheit; ohne activity_id mit day + einheit
+    bewertung: uebererfuellt (⏫ genailt), erfuellt (✅ solide Mitte), gekuerzt (◐ gescheit gekürzt/
+    abgebrochen oder Band/Pace knapp verfehlt), verfehlt (❌); bei einer bestehenden Bewertung optional,
+    dann ändern sich nur die übrigen Felder. ausreisser: mehr/härter als vorgegeben. prognose /
+    prognose_treffer (getroffen, unterschaetzt, ueberschaetzt): Preis-Prognose und Abgleich. Mit activity_id für eine aufgezeichnete Einheit; ohne activity_id mit day + einheit
     für eine ausgefallene Schlüsseleinheit (z. B. Parkrun ausgelassen). schluessel: zählt für die Quote.
     quelle: coach, oder bruno, wenn Bruno die Bewertung selbst nennt oder korrigiert. loeschen=True
     entfernt die Bewertung. Nur Einheiten ab 01.11.2026 bewerten (vorher gab es keine Vorgaben)."""
     return _call("set_bewertung", queries.set_rating, bewertung=bewertung, activity_id=activity_id, day=day,
-                 einheit=einheit, schluessel=schluessel, grund=grund, quelle=quelle, loeschen=loeschen)
+                 einheit=einheit, schluessel=schluessel, grund=grund, quelle=quelle, loeschen=loeschen,
+                 ausreisser=ausreisser, prognose=prognose, prognose_treffer=prognose_treffer)
 
 
 @server.tool(annotations=READ_ONLY)

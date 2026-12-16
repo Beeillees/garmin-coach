@@ -1585,7 +1585,8 @@ def pending_reports(days: int = 2, db_file=None) -> dict:
 
 def save_report(kind: str, summary: str, activity_id: int = None, day: str = None, period: str = None,
                 ersetzen: bool = False, bewertung: str = None, schluessel: bool = None,
-                bewertung_grund: str = None, db_file=None) -> dict:
+                bewertung_grund: str = None, ausreisser: bool = None, prognose: str = None,
+                prognose_treffer: str = None, db_file=None) -> dict:
     kind = (kind or "").strip().lower()
     if kind not in REPORT_KINDS:
         raise ValueError(f"Art muss eine von {', '.join(REPORT_KINDS)} sein")
@@ -1602,6 +1603,7 @@ def save_report(kind: str, summary: str, activity_id: int = None, day: str = Non
         if kind != "training":
             raise ValueError("bewertung gibt es nur für Trainingsberichte")
         _rating_key(bewertung)  # vor dem Schreiben prüfen
+        _treffer_key(prognose_treffer)
     with connect_rw(db_file) as c:
         out = _save_report_rows(c, kind, text, activity_id, d, per, ersetzen)
         if bewertung is not None:
@@ -1610,7 +1612,8 @@ def save_report(kind: str, summary: str, activity_id: int = None, day: str = Non
             rday = ((act["start_local"] if act else None) or d)[:10]
             out["bewertung"] = _upsert_rating(
                 c, activity_id, rday, bewertung, schluessel,
-                (bewertung_grund or "").strip()[:500] or None, None, "coach")
+                (bewertung_grund or "").strip()[:500] or None, None, "coach", ausreisser, prognose,
+                prognose_treffer)
     return out
 
 
@@ -1692,7 +1695,7 @@ def report_feedback(text: str, report_id: int = None, activity_id: int = None, k
 # --- Bewertung je Einheit (Brunos 30/40/30-Regel) ------------------------------
 
 RATING_LABELS = {
-    "uebererfuellt": "⏫ übererfüllt",
+    "uebererfuellt": "⏫ genailt",
     "erfuellt": "✅ erfüllt",
     "gekuerzt": "◐ gescheit gekürzt",
     "verfehlt": "❌ verfehlt",
@@ -1708,6 +1711,21 @@ _RATING_ALIASES = {
 RATING_TARGET = {"uebererfuellt": 30, "erfuellt": 40, "nicht_geschafft": 30}
 # Ab hier gibt es Vorgaben (Morgenberichte), gegen die bewertet werden kann; ältere Einheiten bleiben leer.
 RATING_SINCE = "2026-11-01"
+# Abgleich der Preis-Prognose aus dem Morgen-/Abendbericht mit dem, was wirklich kam
+PROGNOSE_TREFFER = {"getroffen": "🎯 getroffen", "unterschaetzt": "⬆️ Bruno unterschätzt",
+                    "ueberschaetzt": "⬇️ Bruno überschätzt"}
+_TREFFER_ALIASES = {"getroffen": "getroffen", "passt": "getroffen", "unterschaetzt": "unterschaetzt",
+                    "unterschätzt": "unterschaetzt", "ueberschaetzt": "ueberschaetzt", "überschätzt": "ueberschaetzt"}
+
+
+def _treffer_key(v):
+    if v is None:
+        return None
+    k = _TREFFER_ALIASES.get(str(v).strip().lower())
+    if not k:
+        raise ValueError("prognose_treffer muss getroffen, unterschaetzt (Bruno konnte mehr) oder "
+                         "ueberschaetzt (es hat mehr gekostet) sein")
+    return k
 
 
 def _rating_key(v) -> str:
@@ -1721,37 +1739,50 @@ def _rating_key(v) -> str:
 def _rating_out(r) -> dict | None:
     if not r:
         return None
+    keys = r.keys()
     return _clean({"bewertung": RATING_LABELS.get(r["bewertung"], r["bewertung"]),
-                   "schluessel": bool(r["schluessel"]), "grund": r["grund"], "quelle": r["quelle"]})
+                   "schluessel": bool(r["schluessel"]), "grund": r["grund"], "quelle": r["quelle"],
+                   "ausreisser": True if "ausreisser" in keys and r["ausreisser"] else None,
+                   "prognose": r["prognose"] if "prognose" in keys else None,
+                   "prognose_treffer": PROGNOSE_TREFFER.get(r["prognose_treffer"]) if "prognose_treffer" in keys
+                   and r["prognose_treffer"] else None})
 
 
-def _upsert_rating(c, activity_id, day: str, bewertung: str, schluessel=None, grund=None,
-                   einheit=None, quelle: str = "coach") -> dict:
-    key = _rating_key(bewertung)
+def _upsert_rating(c, activity_id, day: str, bewertung: str | None, schluessel=None, grund=None,
+                   einheit=None, quelle: str = "coach", ausreisser=None, prognose=None,
+                   prognose_treffer=None) -> dict:
     now = _now_utc()
     if activity_id:
-        row = c.execute("SELECT id, schluessel FROM activity_rating WHERE activity_id=?",
-                        (int(activity_id),)).fetchone()
+        row = c.execute("SELECT * FROM activity_rating WHERE activity_id=?", (int(activity_id),)).fetchone()
     else:
-        row = c.execute("SELECT id, schluessel FROM activity_rating WHERE activity_id IS NULL AND day=? "
-                        "AND einheit=?", (day, einheit)).fetchone()
+        row = c.execute("SELECT * FROM activity_rating WHERE activity_id IS NULL AND day=? AND einheit=?",
+                        (day, einheit)).fetchone()
+    if bewertung is None and not row:
+        raise ValueError("Für eine neue Bewertung braucht es bewertung")
+    key = _rating_key(bewertung) if bewertung is not None else row["bewertung"]
+    tk = _treffer_key(prognose_treffer)
+    prognose = (prognose or "").strip()[:300] or None
     sk = (1 if schluessel else 0) if schluessel is not None else (row["schluessel"] if row else 1)
+    ar = (1 if ausreisser else 0) if ausreisser is not None else (row["ausreisser"] if row else 0)
     if row:
         c.execute("UPDATE activity_rating SET bewertung=?, schluessel=?, grund=COALESCE(?, grund), "
-                  "einheit=COALESCE(?, einheit), quelle=?, updated_at=? WHERE id=?",
-                  (key, sk, grund, einheit, quelle, now, row["id"]))
+                  "einheit=COALESCE(?, einheit), quelle=?, ausreisser=?, prognose=COALESCE(?, prognose), "
+                  "prognose_treffer=COALESCE(?, prognose_treffer), updated_at=? WHERE id=?",
+                  (key, sk, grund, einheit, quelle, ar, prognose, tk, now, row["id"]))
         rid = row["id"]
     else:
         rid = c.execute("INSERT INTO activity_rating(activity_id, day, einheit, bewertung, schluessel, grund, "
-                        "quelle, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                        "quelle, ausreisser, prognose, prognose_treffer, created_at, updated_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                         (int(activity_id) if activity_id else None, day, einheit, key, sk, grund, quelle,
-                         now, now)).lastrowid
-    return _clean({"id": rid, "activity_id": activity_id, "tag": day, "einheit": einheit,
-                   "bewertung": RATING_LABELS[key], "schluessel": bool(sk), "grund": grund, "quelle": quelle})
+                         ar, prognose, tk, now, now)).lastrowid
+    out = _rating_out(c.execute("SELECT * FROM activity_rating WHERE id=?", (rid,)).fetchone())
+    return _clean({"id": rid, "activity_id": activity_id, "tag": day, "einheit": einheit, **out})
 
 
 def set_rating(bewertung: str = None, activity_id: int = None, day: str = None, einheit: str = None,
                schluessel: bool = None, grund: str = None, quelle: str = "coach", loeschen: bool = False,
+               ausreisser: bool = None, prognose: str = None, prognose_treffer: str = None,
                db_file=None) -> dict:
     """Bewertung einer Einheit setzen, korrigieren oder löschen. Ohne activity_id: ausgefallene
     Schlüsseleinheit an day mit Namen einheit."""
@@ -1776,7 +1807,8 @@ def set_rating(bewertung: str = None, activity_id: int = None, day: str = None, 
                               (d, einheit)).rowcount
             return {"geloescht": bool(n), "activity_id": activity_id, "tag": d, "einheit": einheit}
         return _upsert_rating(c, activity_id, d, bewertung, schluessel, (grund or "").strip()[:500] or None,
-                              (einheit or "").strip()[:80] or None, quelle)
+                              (einheit or "").strip()[:80] or None, quelle, ausreisser, prognose,
+                              prognose_treffer)
 
 
 def rating_quote(start: str, end: str, db_file=None, c=None) -> dict | None:
@@ -1806,10 +1838,20 @@ def rating_quote(start: str, end: str, db_file=None, c=None) -> dict | None:
                         "nicht_geschafft": pct(ng)},
             "ziel_prozent": RATING_TARGET,
             "hinweis": warn,
+            "ausreisser": [_clean({"tag": r["day"], "einheit": r["einheit"] or r["name"], "grund": r["grund"]})
+                           for r in rows if "ausreisser" in r.keys() and r["ausreisser"]] or None,
+            "prognose_abgleich": ({PROGNOSE_TREFFER[k]: sum(1 for r in rows if r["prognose_treffer"] == k)
+                                   for k in PROGNOSE_TREFFER}
+                                  if any("prognose_treffer" in r.keys() and r["prognose_treffer"] for r in rows)
+                                  else None),
             "einheiten": [_clean({"tag": r["day"], "activity_id": r["activity_id"],
                                   "einheit": r["einheit"] or r["name"],
                                   "bewertung": RATING_LABELS.get(r["bewertung"], r["bewertung"]),
-                                  "schluessel": bool(r["schluessel"]), "grund": r["grund"]}) for r in rows],
+                                  "schluessel": bool(r["schluessel"]), "grund": r["grund"],
+                                  "ausreisser": True if "ausreisser" in r.keys() and r["ausreisser"] else None,
+                                  "prognose_treffer": PROGNOSE_TREFFER.get(r["prognose_treffer"])
+                                  if "prognose_treffer" in r.keys() and r["prognose_treffer"] else None})
+                           for r in rows],
         })
     if c is not None:
         return run(c)
