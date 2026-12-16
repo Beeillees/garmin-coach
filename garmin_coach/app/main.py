@@ -222,6 +222,11 @@ def sync_worker(opts: dict) -> None:
                         stepmill.sync_floors(g, store)
                 except Exception as e:
                     log.error("StepMill-Stockwerke fehlgeschlagen: %s", e)
+                try:  # dazu die Höhenmeter (hm_gesamt) als Anstieg, für Höhenmeter-Challenges
+                    with workouts._client_lock:
+                        stepmill.sync_elevation(g, store)
+                except Exception as e:
+                    log.error("StepMill-Höhenmeter fehlgeschlagen: %s", e)
             if "fehler" not in result and (kind == "voll" or result.get("neue_fit")):
                 try:  # voller Sync lädt die Historie in Stücken nach, die Schnellprüfung nur Neues
                     weather.sync(g, store, limit=WEATHER_BATCH if kind == "voll" else 5)

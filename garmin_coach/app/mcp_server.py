@@ -33,7 +33,7 @@ log = logging.getLogger("garmin_coach.mcp")
 PORT = 8099
 PATH = "/mcp"
 STATE_PATH = "/ha/state"
-VERSION = "0.15.6"
+VERSION = "0.15.7"
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
                             open_world_hint=False)
@@ -128,8 +128,8 @@ Empfohlener Einstieg: data_overview, dann list_activities bzw. daily_metrics.
   "HFV aufzeichnen" RR-Intervalle mit DFA-α1 und VT1-Schätzung (aerobe Schwelle).
   schwellen_verlauf: FTP Laufen, W/kg, VT1 und Leistungszustand je Woche.
 - StepMill: Brunos Connect-IQ-App zählt Stockwerke über die Schritte (Entwicklerfeld `stockwerke`);
-  der Sync trägt sie automatisch als Garmin-Stockwerke ein. set_floors korrigiert eine Einheit;
-  mit nur_hoehenmeter=True trägt es stattdessen die Höhenmeter (Anstieg) ein (nur von Hand, Test).
+  der Sync trägt sie automatisch als Garmin-Stockwerke ein, dazu `hm_gesamt` als Höhenmeter (Anstieg).
+  set_floors korrigiert eine Einheit (Stockwerke, oder mit hoehenmeter / nur_hoehenmeter=True die Höhenmeter).
 """
 
 server = MCPServer(name="garmin-coach", title="Garmin Coach", instructions=INSTRUCTIONS, version=VERSION)
@@ -685,7 +685,8 @@ async def set_floors(activity_id: int, stockwerke: int | None = None, hoehenmete
     Connect 0 hat, ab 28.11.2026 13:00); dieses Werkzeug ist zum Korrigieren und überschreibt auch vorhandene
     Werte. Ohne `stockwerke` gilt der Wert aus der FIT-Datei (Entwicklerfeld `stockwerke`).
     Höhenmeter (Anstieg, elevationGain): `hoehenmeter` in Metern angeben, oder `nur_hoehenmeter=True` für
-    `hm_gesamt` aus der FIT-Datei. Stockwerke bleiben dabei unberührt. Nur von Hand, nicht automatisch.
+    `hm_gesamt` aus der FIT-Datei. Stockwerke bleiben dabei unberührt. Auch das macht der Sync automatisch
+    (gleiche Regeln wie bei den Stockwerken); von Hand nur zum Korrigieren.
     Ergebnis: status ok | nicht_uebernommen, vorher, nachher. Nur nach Brunos Zustimmung."""
     return await asyncio.to_thread(_call, "set_floors", _set_floors, activity_id=activity_id,
                                    stockwerke=stockwerke, hoehenmeter=hoehenmeter,

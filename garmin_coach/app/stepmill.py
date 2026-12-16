@@ -164,9 +164,9 @@ def set_floors_manual(g, store, activity_id: int, floors: int | None = None) -> 
 
 
 # --- Höhenmeter (elevationGain) ----------------------------------------------------
-# Test ab 0.15.6: Zählen Höhenmeter-Challenges in der Garmin-App die StepMill mit, wenn die Höhenmeter
-# der Aktivität in Connect stehen? Deshalb vorerst nur von Hand (set_floors mit hoehenmeter),
-# nicht automatisch nach dem Sync.
+# Ab 0.15.7 automatisch nach dem Sync zusammen mit den Stockwerken (gleiche Regeln: ab AUTO_AB, nur wenn
+# Connect 0 oder Barometer-Rauschen hat, jede Einheit einmal), Wert = `hm_gesamt` aus der FIT-Datei.
+# Ziel: Höhenmeter-Challenges in der Garmin-App sollen die StepMill mitzählen.
 MAX_HM = 5000
 
 
@@ -176,7 +176,7 @@ def _elev_of(detail: dict):
     return round(float(v), 1) if isinstance(v, (int, float)) else None
 
 
-def write_elevation(g, activity_id: int, meters: float) -> dict:
+def write_elevation(g, activity_id: int, meters: float, overwrite: bool = False) -> dict:
     """Trägt `meters` als Anstieg (elevationGain) in Garmin Connect ein und prüft mit zweitem Abruf.
     Vollständiges summaryDTO, nur elevationGain geändert (Stockwerke & Co. bleiben)."""
     if not isinstance(meters, (int, float)) or not 0 < meters <= MAX_HM:
@@ -184,6 +184,8 @@ def write_elevation(g, activity_id: int, meters: float) -> dict:
     meters = round(float(meters), 1)
     detail = g.get_activity(activity_id)
     before = _elev_of(detail)
+    if _echt(before, meters) and not overwrite:
+        return {"status": "uebersprungen", "grund": "Connect hat schon Höhenmeter", "vorher": before}
     summary = dict(detail.get("summaryDTO") or {})
     summary["elevationGain"] = meters
     g.update_activity(activity_id, {"summaryDTO": summary})
@@ -220,9 +222,46 @@ def set_elevation_manual(g, store, activity_id: int, meters: float | None = None
         meters = row[0]
     meters = round(float(meters), 1)
     try:
-        res = write_elevation(g, activity_id, meters)
+        res = write_elevation(g, activity_id, meters, overwrite=True)
     except Exception as e:
         _save_elev(store, activity_id, meters, {"status": "fehler"}, "manuell", repr(e)[:500])
         raise
     _save_elev(store, activity_id, meters, res, "manuell")
     return {"activity_id": activity_id, "feld": "hoehenmeter", **res}
+
+
+def pending_elevation(store) -> list[tuple[int, float]]:
+    """StepMill-Einheiten ab AUTO_AB, deren Höhenmeter in Connect noch fehlen (0 oder Rauschen)."""
+    rows = store.conn.execute(
+        """
+        SELECT s.activity_id, json_extract(s.data, '$.hm_gesamt') AS hm
+        FROM fit_sessions s
+        JOIN activities a ON a.activity_id = s.activity_id
+        LEFT JOIN stepmill_elevation e ON e.activity_id = s.activity_id
+        WHERE json_extract(s.data, '$.hm_gesamt') IS NOT NULL
+          AND json_extract(s.data, '$.stufenhoehe_cm') IS NOT NULL
+          AND COALESCE(json_extract(a.data, '$.elevationGain'), 0)
+              < ? * json_extract(s.data, '$.hm_gesamt')
+          AND a.start_local >= ?
+          AND e.activity_id IS NULL
+        ORDER BY a.start_local
+        """,
+        (RAUSCHEN, AUTO_AB.replace("T", " ")),
+    ).fetchall()
+    return [(int(aid), round(float(hm), 1)) for aid, hm in rows if hm and hm >= 1]
+
+
+def sync_elevation(g, store) -> int:
+    """Nach der FIT-Auswertung: fehlende StepMill-Höhenmeter nachtragen. Rückgabe: Anzahl ok."""
+    done = 0
+    for aid, meters in pending_elevation(store):
+        try:
+            res = write_elevation(g, aid, meters)
+            _save_elev(store, aid, meters, res, "auto")
+            log.info("StepMill %s: %s Hm -> %s (vorher %s, nachher %s)",
+                     aid, meters, res["status"], res.get("vorher"), res.get("nachher"))
+            done += res["status"] == "ok"
+        except Exception as e:
+            _save_elev(store, aid, meters, {"status": "fehler"}, "auto", repr(e)[:500])
+            log.warning("StepMill %s: Höhenmeter nachtragen fehlgeschlagen: %s", aid, e)
+    return done

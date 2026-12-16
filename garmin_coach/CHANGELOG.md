@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.7
+- StepMill-Höhenmeter jetzt **automatisch**: Nach jeder FIT-Auswertung trägt der Sync neben den Stockwerken auch
+  `hm_gesamt` als Anstieg (`elevationGain`) in Connect ein. Gleiche Regeln wie bei den Stockwerken: Einheiten ab
+  28.11.2026 13:00, nur wenn Connect 0 oder Barometer-Rauschen (< 10 %) hat, jede Einheit einmal
+  (`stepmill_elevation`). `set_floors` mit `hoehenmeter` bleibt zum Korrigieren.
+
 ## 0.15.6
 - `set_floors` kann jetzt auch die **Höhenmeter** (Anstieg, `elevationGain`) einer StepMill-Einheit in Connect
   eintragen: `hoehenmeter` in Metern oder `nur_hoehenmeter=True` (dann `hm_gesamt` aus der FIT-Datei). Gleiches
