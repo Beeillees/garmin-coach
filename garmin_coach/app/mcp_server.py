@@ -21,6 +21,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 import history
+import memtrim
 import probe
 import queries
 import scheduler
@@ -32,7 +33,7 @@ log = logging.getLogger("garmin_coach.mcp")
 PORT = 8099
 PATH = "/mcp"
 STATE_PATH = "/ha/state"
-VERSION = "0.15.4"
+VERSION = "0.15.5"
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
                             open_world_hint=False)
@@ -227,6 +228,8 @@ def _call(tool: str, fn, **params) -> Any:
         log.warning("MCP %s | Fehler | %d ms | %s | %s", tool, ms, e, full)
         _write_log(tool, full, ms, None, "fehler", str(e))
         return {"fehler": str(e)}
+    finally:
+        memtrim.request()  # Speicher der Abfrage an das System zurückgeben, sobald Ruhe ist
     ms = int((time.monotonic() - t0) * 1000)
     rows, truncated = _result_size(result)
     status = "abgeschnitten" if truncated else ("leer" if _empty(result) else "ok")
@@ -755,6 +758,8 @@ async def serve() -> None:
         except Exception as e:  # HA soll eine klare Meldung bekommen statt eines Abbruchs
             log.exception("Sensoren für HA nicht erzeugt")
             return JSONResponse({"fehler": str(e)}, status_code=500)
+        finally:
+            memtrim.request()  # HA fragt alle 10 min ab
 
     app.router.routes.append(Route(STATE_PATH, ha_state_endpoint, methods=["GET"]))
     log.info("MCP-Server %s startet auf Port %d (Pfad %s, Sensoren %s)", VERSION, PORT, PATH, STATE_PATH)

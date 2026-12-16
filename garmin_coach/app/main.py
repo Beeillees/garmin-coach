@@ -18,6 +18,7 @@ import intraday
 import stepmill
 import ha_setup
 import history
+import memtrim
 import probe
 import weather
 import scheduler
@@ -239,6 +240,7 @@ def sync_worker(opts: dict) -> None:
             return result
         finally:
             scheduler.set_busy(False)
+            memtrim.request()  # Speicher des Laufs an das System zurückgeben
 
     _rebuild_history()  # sofort mit den vorhandenen Daten, der volle Sync rechnet danach erneut
     run("voll")  # beim Start einmal alles holen
@@ -261,6 +263,8 @@ def _rebuild_history() -> None:
         log.info("Wochenhistorie neu berechnet: %d Wochen in %.1f s", n, time.monotonic() - t0)
     except Exception as e:
         log.error("Wochenhistorie nicht berechnet: %s", e)
+    finally:
+        memtrim.request()
 
 
 def _thread(name: str, target, *args) -> None:

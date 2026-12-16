@@ -316,36 +316,61 @@ HERZ_SPALTEN = ["tag", "ruhepuls", "hf_min_tag", "hf_max_tag", "schlaf_hf_min", 
                 "stress_ruhe_min", "bb_max", "bb_min", "hrv_nacht"]
 
 
-def _sleep_hr_min(sleep):
-    vals = [p.get("value") for p in (sleep or {}).get("sleepHeartRate") or []
-            if isinstance(p, dict) and isinstance(p.get("value"), (int, float)) and p["value"] > 0]
-    return min(vals) if vals else None
+_HERZ_US_SQL = """
+SELECT day, json_extract(data, '$.restingHeartRate'), json_extract(data, '$.minHeartRate'),
+       json_extract(data, '$.maxHeartRate'), json_extract(data, '$.averageStressLevel'),
+       json_extract(data, '$.highStressDuration'), json_extract(data, '$.restStressDuration'),
+       json_extract(data, '$.bodyBatteryHighestValue'), json_extract(data, '$.bodyBatteryLowestValue')
+FROM daily_raw WHERE source = 'user_summary' AND day BETWEEN ? AND ? AND data IS NOT NULL
+  AND json_valid(data) AND json_type(data) = 'object'
+"""
+
+# Schlaf: Ø-HF und Stress der Nacht, dazu die niedrigste HF aus sleepHeartRate (nur Werte > 0)
+_HERZ_SLEEP_SQL = """
+SELECT day, json_extract(data, '$.dailySleepDTO.avgHeartRate'), json_extract(data, '$.dailySleepDTO.avgSleepStress'),
+       (SELECT MIN(json_extract(e.value, '$.value')) FROM json_each(data, '$.sleepHeartRate') e
+        WHERE e.type = 'object' AND json_type(e.value, '$.value') IN ('integer', 'real')
+          AND json_extract(e.value, '$.value') > 0)
+FROM daily_raw WHERE source = 'sleep' AND day BETWEEN ? AND ? AND data IS NOT NULL
+  AND json_valid(data) AND json_type(data) = 'object'
+"""
+
+_HERZ_HRV_SQL = """
+SELECT day, json_extract(data, '$.hrvSummary.lastNightAvg')
+FROM daily_raw WHERE source = 'hrv' AND day BETWEEN ? AND ? AND data IS NOT NULL
+  AND json_valid(data) AND json_type(data) = 'object'
+"""
 
 
 def herz_verlauf(c, start: str, end: str) -> list:
     """Eine Zeile je Tag (Spalten HERZ_SPALTEN). Garmins Tageswerte reichen bis 2022 zurück; Werte aus
     dem Tagesverlauf (wach, Abend) erst, seit Garmin die Minutenwerte liefert (rund 4 Monate rückwirkend)."""
+    # Die HA-Integration fragt das alle 10 Minuten für 400 Tage ab. Deshalb liest SQLite nur die wenigen
+    # Felder aus dem JSON (json_extract); das komplette Schlaf-JSON (~14 KB je Nacht) in Python zu laden,
+    # kostete bei jedem Abruf 50–100 MB, die der Prozess danach nicht mehr hergab (0.15.5).
     raw = {}
-    for day, source, data in c.execute(
-            "SELECT day, source, data FROM daily_raw WHERE day BETWEEN ? AND ? "
-            "AND source IN ('user_summary','sleep','hrv') AND data IS NOT NULL", (start, end)):
-        raw.setdefault(day, {})[source] = _loads(data)
+    for day, *vals in c.execute(_HERZ_US_SQL, (start, end)):
+        raw.setdefault(day, {})["us"] = vals
+    for day, *vals in c.execute(_HERZ_SLEEP_SQL, (start, end)):
+        raw.setdefault(day, {})["sl"] = vals
+    for day, hrv in c.execute(_HERZ_HRV_SQL, (start, end)):
+        raw.setdefault(day, {})["hv"] = hrv
     intr = intraday_map(c, start, end)
     rows = []
+    none8 = [None] * 8
     for day in sorted(set(raw) | set(intr)):
-        us, sl, hv = (raw.get(day, {}).get(k) or {} for k in ("user_summary", "sleep", "hrv"))
-        dto = sl.get("dailySleepDTO") or {}
+        r = raw.get(day, {})
+        (ruhe, hf_min, hf_max, stress, hoch_s, ruhe_s, bb_hi, bb_lo) = r.get("us") or none8
+        sl_avg_hr, sl_stress, sl_hr_min = r.get("sl") or (None, None, None)
         i = intr.get(day) or {}
         w, ab, sch = i.get("wach") or {}, i.get("abend") or {}, i.get("schlaf") or {}
         mins = lambda s: round(s / 60) if isinstance(s, (int, float)) and s >= 0 else None
-        stress = us.get("averageStressLevel")
-        row = [day, us.get("restingHeartRate"), us.get("minHeartRate"), us.get("maxHeartRate"),
-               sch.get("hf_min") or _sleep_hr_min(sl), dto.get("avgHeartRate") or sch.get("hf_avg"),
+        row = [day, ruhe, hf_min, hf_max,
+               sch.get("hf_min") or sl_hr_min, sl_avg_hr or sch.get("hf_avg"),
                w.get("hf_min"), ab.get("hf_avg"),
-               stress if isinstance(stress, (int, float)) and stress >= 0 else None, dto.get("avgSleepStress"),
-               w.get("stress_avg"), ab.get("stress_avg"), mins(us.get("highStressDuration")),
-               mins(us.get("restStressDuration")), us.get("bodyBatteryHighestValue"),
-               us.get("bodyBatteryLowestValue"), (hv.get("hrvSummary") or {}).get("lastNightAvg")]
+               stress if isinstance(stress, (int, float)) and stress >= 0 else None, sl_stress,
+               w.get("stress_avg"), ab.get("stress_avg"), mins(hoch_s),
+               mins(ruhe_s), bb_hi, bb_lo, r.get("hv")]
         row = [round(x, 1) if isinstance(x, float) else x for x in row]
         if any(x is not None for x in row[1:]):
             rows.append(row)

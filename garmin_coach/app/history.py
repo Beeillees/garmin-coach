@@ -16,6 +16,7 @@ Werte je Woche (Mittel über die Tage bzw. Nächte mit Daten, Summen für Umfän
 import json
 import logging
 from datetime import date, timedelta
+from itertools import groupby
 
 import queries
 import sports
@@ -86,13 +87,13 @@ def _start_day() -> str:
 
 
 def _daily(c, weeks: dict) -> None:
-    rows = c.execute("SELECT day, source, data FROM daily_raw WHERE day >= ? AND data IS NOT NULL AND source IN "
-                     "('hrv','user_summary','sleep','training_readiness','weight','training_status')",
-                     (_start_day(),)).fetchall()
-    days = {}
-    for r in rows:
-        days.setdefault(r["day"], {})[r["source"]] = _loads(r["data"])
-    for day, src in days.items():
+    # Tag für Tag: seit 2022 sind das ~40 MB JSON; alles auf einmal zu laden kostete bei jedem vollen Sync
+    # mehrere hundert MB (0.15.5). Von jedem Tag bleiben nur die paar Zahlen unten übrig.
+    cur = c.execute("SELECT day, source, data FROM daily_raw WHERE day >= ? AND data IS NOT NULL AND source IN "
+                    "('hrv','user_summary','sleep','training_readiness','weight','training_status') ORDER BY day",
+                    (_start_day(),))
+    for day, grp in groupby(cur, key=lambda r: r["day"]):
+        src = {r["source"]: _loads(r["data"]) for r in grp}
         w = weeks.setdefault(_monday(day).isoformat(), {"d": [], "a": [], "form": []})
         hrv = src.get("hrv") or {}
         us = src.get("user_summary") or {}
@@ -126,8 +127,8 @@ def _activities(c, weeks: dict) -> None:
         "SELECT a.start_local, a.type_key, a.distance_m, a.duration_s, a.data, s.sport AS fit_sport, "
         "s.distance_m AS fit_dist, s.timer_s, s.ascent_m, s.time_in_hr_zone "
         "FROM activities a LEFT JOIN fit_sessions s ON s.activity_id = a.activity_id "
-        "WHERE a.start_local >= ?", (_start_day(),)).fetchall()
-    for r in rows:
+        "WHERE a.start_local >= ?", (_start_day(),))
+    for r in rows:  # ohne fetchall: das Aktivitäts-JSON (~10 MB) nicht komplett im Speicher halten
         js = _loads(r["data"]) or {}
         g = sports.group(r["type_key"], r["fit_sport"])
         if g in sports.NO_TRAINING:

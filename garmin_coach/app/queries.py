@@ -10,6 +10,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
+from itertools import groupby
 from pathlib import Path
 
 import queries_extra as qx
@@ -1192,18 +1193,18 @@ def daily_metrics(start_date=None, end_date=None, db_file=None) -> list:
     end = end_date or date.today().isoformat()
     start = start_date or (date.fromisoformat(end) - timedelta(days=27)).isoformat()
     before = (date.fromisoformat(start) - timedelta(days=1)).isoformat()  # für Regeneration über Nacht
-    with connect(db_file) as c:
-        rows = c.execute(
-            "SELECT day, source, data FROM daily_raw WHERE day BETWEEN ? AND ? AND data IS NOT NULL ORDER BY day",
-            (before, end)).fetchall()
+    # Tag für Tag auswerten: Bei langen Zeiträumen (Hunderte Tage) lagen sonst alle Roh-JSONs gleichzeitig
+    # im Speicher (0.15.5). Längere Abfragezeit, weil das Auswerten jetzt während der Abfrage passiert.
+    with connect(db_file, timeout_s=60) as c:
+        cur = c.execute(
+            "SELECT day, source, data FROM daily_raw WHERE day BETWEEN ? AND ? AND data IS NOT NULL "
+            "ORDER BY day", (before, end))
+        built = [_daily_row(d, {r["source"]: _loads(r["data"]) for r in grp})
+                 for d, grp in groupby(cur, key=lambda r: r["day"])]
         notes = _notes_between(c, start, end)
         diary = _diary_between(c, start, end)
         wmap = _weight_days(c, (date.fromisoformat(start) - timedelta(days=13)).isoformat(), end)
         imap = qx.intraday_map(c, start, end)
-    by_day = {}
-    for r in rows:
-        by_day.setdefault(r["day"], {})[r["source"]] = _loads(r["data"])
-    built = [_daily_row(d, src) for d, src in sorted(by_day.items())]
     prev_evening, prev_day = None, None
     out = []
     for row in built:

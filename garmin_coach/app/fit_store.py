@@ -7,6 +7,7 @@ from pathlib import Path
 
 import dfa
 import fit_parse
+import memtrim
 import metrics
 from db import Store, now_iso
 
@@ -297,6 +298,7 @@ def reparse_worker(db_file: Path, data_dir: Path) -> None:
                                    (PARSER_VERSION, aid))
                 store.conn.commit()
             time.sleep(0.3)
+        memtrim.request()
         left = outdated(store)
         log.info("Neu-Auswertung: noch %d von %d Dateien (%.0f min)", left, total,
                  (time.monotonic() - started) / 60)

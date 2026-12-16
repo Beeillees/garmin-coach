@@ -326,6 +326,7 @@ def backfill_worker(get_client, db_file) -> None:
     """Hintergrund: Historie der Aktivitäts-Details und des Tagesverlaufs nachladen, in kleinen Stücken
     mit Pausen, bis alles da ist. Der volle Sync lädt zusätzlich größere Stücke."""
     import intraday
+    import memtrim
     store = Store(db_file)
     init(store)
     while get_client() is None:
@@ -345,6 +346,7 @@ def backfill_worker(get_client, db_file) -> None:
             log.warning("Historie Zusatzdaten: %s (neuer Versuch in 10 min)", e)
             time.sleep(600)
             continue
+        memtrim.request()
         if not n_det and _state(store, "intraday_history_done") == "1":
             log.info("Historie Zusatzdaten vollständig")
             return

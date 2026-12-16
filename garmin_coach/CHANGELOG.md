@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.5
+- **Speicher wuchs stetig** (seit 0.15.4 rund 180 → 310 MB in einer Woche, erst ein Neustart setzte ihn zurück):
+  - HA-Sensor `herz_stress`: Die Integration fragt alle 10 Minuten 400 Tage ab; dabei wurde jedes Mal das
+    komplette Schlaf-, Tages- und HRV-JSON in Python geladen. Jetzt liest SQLite nur die benötigten Felder
+    (`json_extract`) – gleiche Werte, ein Bruchteil des Speichers.
+  - Wochenhistorie (nach jedem vollen Sync) und `daily_metrics` werten die Tageswerte Tag für Tag aus statt alle
+    Roh-JSONs seit 2022 gleichzeitig zu laden (Spitze im Test ~150 MB → ~6 MB).
+  - Freigegebener Speicher geht nach Syncs, MCP-Abfragen und Sensor-Abrufen an das System zurück
+    (`malloc_trim`, neues Modul `memtrim.py`); glibc auf 2 Speicher-Arenen begrenzt (`MALLOC_ARENA_MAX=2`).
+- `herz_stress` bricht nicht mehr ab, wenn ein Tageswert kein JSON-Objekt ist.
+
 ## 0.15.4
 - Health Status: Garmin meldet „ABOVE“/„BELOW“ – das wurde bisher als „keine Daten“ angezeigt. Nicht gemessene
   Werte (SpO2) fallen aus Tabelle und Verlauf.
