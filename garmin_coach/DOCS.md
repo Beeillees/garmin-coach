@@ -113,7 +113,8 @@ ist normal.
 | `garmin_profile` | Laktatschwelle, Wettkampfprognosen, Bestzeiten, Pulszonen, geplante Trainings |
 | `add_note`, `list_notes`, `delete_note` | Notizen anlegen, anzeigen, löschen |
 | `log_diary`, `list_diary`, `delete_diary` | Trainingstagebuch: eintragen bzw. ergänzen, anzeigen, löschen |
-| `get_plan`, `set_plan` | Trainingsplan lesen und speichern, mit Wochentag und Wettkämpfen |
+| `get_plan`, `set_plan` | Trainingsplan lesen und speichern, mit Wochentag, Wettkämpfen und Coach-Briefing |
+| `get_briefing`, `set_briefing` | Coach-Briefing (Persönlichkeit, Philosophie, Regeln) für alle Coach-Aufgaben lesen und versioniert speichern |
 | `set_race`, `delete_race` | Wettkämpfe anlegen, ändern, löschen |
 | `pending_reports`, `save_report`, `list_reports` | Welche Einheiten und Rückblicke noch keinen Bericht haben (dazu, ob das Morgen-Tagebuch fehlt); Berichte (auch Woche/Monat) vermerken und anzeigen |
 | `report_feedback` | Brunos Rückmeldung zu einem Bericht speichern |

@@ -1423,6 +1423,7 @@ def get_plan(db_file=None) -> dict:
         plan = c.execute("SELECT created_at, text FROM coach_plan ORDER BY id DESC LIMIT 1").fetchone() \
             if _table_exists(c, "coach_plan") else None
         races = c.execute("SELECT * FROM races ORDER BY day").fetchall() if _table_exists(c, "races") else []
+        brief = _latest_briefing(c)
     upcoming = [_race_out(r) for r in races if r["day"] >= today.isoformat() and r["status"] == "geplant"]
     past_or_off = [_race_out(r) for r in races if not (r["day"] >= today.isoformat() and r["status"] == "geplant")]
     return {
@@ -1432,8 +1433,48 @@ def get_plan(db_file=None) -> dict:
         "plan_stand": plan["created_at"] if plan else None,
         "naechste_wettkaempfe": upcoming,
         "weitere_wettkaempfe": past_or_off,
+        "briefing": brief["text"] if brief else None,
+        "briefing_stand": brief["created_at"] if brief else None,
         "hinweis": None if plan else "Noch kein Plan hinterlegt (set_plan).",
     }
+
+
+def _latest_briefing(c):
+    if not _table_exists(c, "coach_briefing"):
+        return None
+    return c.execute("SELECT id, created_at, text, grund FROM coach_briefing ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def get_briefing(versions: int = 10, db_file=None) -> dict:
+    """Aktuelles Coach-Briefing plus die letzten Änderungen (Stand, Grund, Länge)."""
+    with connect(db_file) as c:
+        cur = _latest_briefing(c)
+        hist = c.execute("SELECT id, created_at, grund, length(text) AS zeichen FROM coach_briefing "
+                         "ORDER BY id DESC LIMIT ?", (max(1, int(versions)),)).fetchall() \
+            if _table_exists(c, "coach_briefing") else []
+        n = c.execute("SELECT COUNT(*) FROM coach_briefing").fetchone()[0] \
+            if _table_exists(c, "coach_briefing") else 0
+    return {
+        "text": cur["text"] if cur else None,
+        "stand": cur["created_at"] if cur else None,
+        "version": n,
+        "aenderungen": [dict(h) for h in hist],
+        "hinweis": None if cur else "Noch kein Briefing hinterlegt (set_briefing).",
+    }
+
+
+def set_briefing(text: str, grund: str = None, db_file=None) -> dict:
+    t = (text or "").strip()
+    if not t:
+        raise ValueError("Briefing darf nicht leer sein")
+    with connect_rw(db_file) as c:
+        prev = _latest_briefing(c)
+        if prev and prev["text"] == t[:30000]:
+            return {"id": prev["id"], "unveraendert": True, "zeichen": len(t)}
+        cur = c.execute("INSERT INTO coach_briefing(created_at, text, grund) VALUES(?,?,?)",
+                        (_now_utc(), t[:30000], (grund or "").strip() or None))
+        n = c.execute("SELECT COUNT(*) FROM coach_briefing").fetchone()[0]
+    return {"id": cur.lastrowid, "version": n, "zeichen": len(t)}
 
 
 def set_plan(text: str, db_file=None) -> dict:

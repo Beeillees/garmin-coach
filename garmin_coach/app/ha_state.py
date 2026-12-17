@@ -357,6 +357,28 @@ def _report_sensors(c) -> list:
     return out
 
 
+def _coach_sensors(c) -> list:
+    """Coach-Tab: Briefing (Persönlichkeit, Philosophie, Regeln) und Trainingsplan als Text.
+    Zustand: Stand; Text im Attribut 'text' (wird vom Recorder nicht gespeichert)."""
+    out = []
+    if queries._table_exists(c, "coach_briefing"):
+        rows = c.execute("SELECT created_at, text, grund FROM coach_briefing ORDER BY id DESC LIMIT 8").fetchall()
+        n = c.execute("SELECT COUNT(*) FROM coach_briefing").fetchone()[0]
+    else:
+        rows, n = [], 0
+    cur = rows[0] if rows else None
+    out.append(S("coach_briefing", "Coach-Briefing", cur["created_at"] if cur else None,
+                 device_class="timestamp", icon="mdi:account-tie-voice",
+                 attributes={"version": n, "text": cur["text"] if cur else None,
+                             "aenderungen": [{"stand": r["created_at"][:10], "grund": r["grund"]} for r in rows]}))
+    plan = c.execute("SELECT created_at, text FROM coach_plan ORDER BY id DESC LIMIT 1").fetchone() \
+        if queries._table_exists(c, "coach_plan") else None
+    out.append(S("coach_plan", "Trainingsplan", plan["created_at"] if plan else None,
+                 device_class="timestamp", icon="mdi:clipboard-text-outline",
+                 attributes={"text": plan["text"] if plan else None}))
+    return out
+
+
 def _sync_sensor(c) -> dict:
     row = c.execute("SELECT finished_at, kind, message FROM sync_log WHERE status='ok' "
                     "ORDER BY id DESC LIMIT 1").fetchone()
@@ -495,6 +517,7 @@ def build() -> dict:
         sensors += _training_sensors(c, row)
         sensors += [_weight_sensor(c), _activity_sensor(c), _diary_sensor(c), _sync_sensor(c)]
         sensors += _report_sensors(c)
+        sensors += _coach_sensors(c)
         sensors += _history_sensors(c)
         try:
             sensors += _extra_sensors(c, today)

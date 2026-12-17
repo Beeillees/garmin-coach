@@ -33,7 +33,7 @@ log = logging.getLogger("garmin_coach.mcp")
 PORT = 8099
 PATH = "/mcp"
 STATE_PATH = "/ha/state"
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
                             open_world_hint=False)
@@ -444,8 +444,26 @@ def delete_diary(entry_id: int) -> dict:
 @server.tool(annotations=READ_ONLY)
 def get_plan() -> dict:
     """Brunos aktueller Trainingsplan (Text, neueste Version), heutiger Wochentag und Wettkämpfe
-    mit Abstand in Tagen/Wochen. Vor jedem Morgen-/Abendbericht lesen."""
+    mit Abstand in Tagen/Wochen, dazu das Coach-Briefing (Feld 'briefing': Persönlichkeit, roter
+    Faden, Trainingsphilosophie, Bewertung, Grundsätze). Vor jedem Bericht lesen; das Briefing gilt
+    für alle Coach-Aufgaben und geht abweichenden Formulierungen im Plan vor."""
     return _call("get_plan", queries.get_plan)
+
+
+@server.tool(annotations=READ_ONLY)
+def get_briefing(versions: int = 10) -> dict:
+    """Coach-Briefing (gemeinsam für alle Coach-Aufgaben) mit Stand, Version und den letzten
+    Änderungen samt Grund. Der Text steht auch in get_plan (Feld 'briefing')."""
+    return _call("get_briefing", queries.get_briefing, versions=versions)
+
+
+@server.tool(annotations=WRITE)
+def set_briefing(text: str, grund: str | None = None) -> dict:
+    """Coach-Briefing als Markdown speichern (vollständiger Text, ersetzt das bisherige; alte
+    Versionen bleiben in coach_briefing erhalten). grund: kurz, warum (z. B. "Supervision 13.01.").
+    Erscheint im HA-Dashboard im Coach-Tab. Nur auf Brunos Wunsch oder nach seiner Bestätigung,
+    typischerweise in der monatlichen Coach-Supervision."""
+    return _call("set_briefing", queries.set_briefing, text=text, grund=grund)
 
 
 @server.tool(annotations=WRITE)
@@ -616,7 +634,7 @@ def query_sql(sql: str) -> dict:
     Wichtige Tabellen: fit_sessions (pro Einheit), fit_laps (pro Runde), fit_records
     (Sekundenwerte, t = Sekunden seit Start), activities (data = Garmin-JSON), daily_raw
     (Tageswerte als JSON, mit json_extract auslesbar; source 'health_status' = Garmin Health Status),
-    garmin_snapshots, notes, coach_plan, races, coach_reports, sync_log, mcp_log.
+    garmin_snapshots, notes, coach_plan, coach_briefing, races, coach_reports, sync_log, mcp_log.
     Ab 0.15: activity_detail (Garmin-Detailwerte je Einheit als JSON, z. B. beginPotentialStamina,
     impactLoad, directWorkoutComplianceScore), power_history (ftp_w, w_kg je Tag), intraday_raw
     (Rohkurven hr/stress), intraday_day (Stundenwerte und Marker als JSON), fit_splits, fit_rr

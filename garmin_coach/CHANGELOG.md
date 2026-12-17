@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.0
+- **Coach-Briefing zentral**: Persönlichkeit, roter Faden, Trainingsphilosophie, Bewertungsskala und
+  Grundsätze liegen als ein versionierter Text in der neuen Tabelle `coach_briefing` statt fünfmal kopiert in
+  den Coach-Aufgaben. Neue Tools `get_briefing` und `set_briefing` (mit Änderungsgrund); `get_plan` liefert
+  das Briefing im Feld `briefing` mit.
+- **Coach-Tab in Home Assistant**: neue Sensoren `sensor.garmin_coach_coach_briefing` (Stand, Version,
+  letzte Änderungen; Text im Attribut `text`) und `sensor.garmin_coach_coach_plan` (Trainingsplan). Die
+  Texte werden vom Recorder nicht gespeichert.
+- Rein additiv: neue Tabelle, keine Änderung an bestehenden Daten.
+
 ## 0.16.0
 - **Bewertung nach Brunos Logik** (Coach-Supervision 16.12.2026): ⏫ = genailt, ✅ = solide Mitte, ◐ = gescheit
   gekürzt bzw. HF-Band/Pace knapp verfehlt, ❌ = verfehlt. „Mehr/härter als vorgegeben“ ist kein ⏫ mehr, sondern
