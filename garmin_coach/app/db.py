@@ -193,6 +193,10 @@ MIGRATIONS = [
     ("diary", "fluessigkeit_ml", "REAL"),      # getrunken gesamt während der Einheit
     ("diary", "stockwerke_geraet", "INTEGER"), # Treppe: Stockwerke laut Gerät im Studio
     ("coach_reports", "feedback", "TEXT"),     # 0.11: Brunos Rückmeldung zum Bericht
+    # 0.16.0: Ausreißer-Flag und Preis-Prognose je bewerteter Einheit (Supervision 16.12.2026)
+    ("activity_rating", "ausreisser", "INTEGER NOT NULL DEFAULT 0"),
+    ("activity_rating", "prognose", "TEXT"),
+    ("activity_rating", "prognose_treffer", "TEXT"),
 ]
 
 # Indizes, die erst nach den Migrationen angelegt werden können
