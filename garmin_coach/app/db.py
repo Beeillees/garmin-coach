@@ -84,6 +84,15 @@ CREATE TABLE IF NOT EXISTS coach_plan (
     text       TEXT NOT NULL
 );
 
+-- Coach-Briefing (Persönlichkeit, roter Faden, Philosophie, Regeln) als Text; gilt für alle
+-- Coach-Aufgaben. Jede Änderung ist eine neue Zeile, die neueste gilt (0.17.0).
+CREATE TABLE IF NOT EXISTS coach_briefing (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    grund      TEXT
+);
+
 -- Wettkämpfe
 CREATE TABLE IF NOT EXISTS races (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
