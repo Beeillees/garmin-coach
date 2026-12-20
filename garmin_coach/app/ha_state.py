@@ -412,6 +412,22 @@ def _history_sensors(c) -> list:
     return out
 
 
+def _hs_abw(w):
+    """Health Status eines Wertes als Abstand zum Basisbereich in Bandbreiten (0 = im Bereich)."""
+    if not w or w.get("lage") is None:
+        return None
+    if w["lage"] == "im_bereich":
+        return 0
+    sign = 1 if w["lage"] == "darueber" else -1
+    b, x = w.get("basis") or [None, None], w.get("wert")
+    lo, hi = b[0], b[1]
+    if x is None or lo is None or hi is None or hi <= lo:
+        return 0.25 * sign
+    d = (x - hi) if sign > 0 else (x - lo)
+    # Garmins Lage zählt; Mindesthöhe, damit knappe Abweichungen sichtbar bleiben
+    return round(sign * max(abs(d) / (hi - lo), 0.1), 2)
+
+
 def _pace_s(speed):
     return round(1000 / speed) if speed else None
 
@@ -420,22 +436,30 @@ def _extra_sensors(c, today: str) -> list:
     """Ab 0.15: Health Status, Tagesverlauf, Laufleistung/Schwellen."""
     out = []
     # Health Status: Zustand = Zahl der Werte außerhalb des Basisbereichs
+    # 400 Tage für den Verlauf im Dashboard; Attribut 'tage' bleibt bei 28 Tagen (wird aufgezeichnet),
+    # 'verlauf' (Abweichung in Bandbreiten) zeichnet der Recorder nicht auf
     rows = c.execute("SELECT day, data FROM daily_raw WHERE source='health_status' AND data IS NOT NULL "
-                     "ORDER BY day DESC LIMIT 28").fetchall()
+                     "ORDER BY day DESC LIMIT 400").fetchall()
     if rows:
         cur = qx.health_compact(_loads(rows[0]["data"]))
         lage_num = {"im_bereich": 0, "darueber": 1, "darunter": -1}
         parsed = [(r["day"], qx.health_compact(_loads(r["data"])).get("werte") or {}) for r in reversed(rows)]
+        recent = parsed[-28:]
         # nur Werte, die im Zeitraum überhaupt gemessen wurden (SpO2 ist meist aus)
         keys = [k for k in ["hrv", "ruhepuls", "hauttemperatur", "atmung", "spo2"]
-                if any(k in h for _, h in parsed)]
-        hist = [[d, *[lage_num.get((h.get(k) or {}).get("lage")) for k in keys]] for d, h in parsed]
+                if any(k in h for _, h in recent)]
+        hist = [[d, *[lage_num.get((h.get(k) or {}).get("lage")) for k in keys]] for d, h in recent]
+        vkeys = [k for k in ["hrv", "ruhepuls", "hauttemperatur", "atmung", "spo2"]
+                 if any(k in h for _, h in parsed)]
+        verlauf = [[d, *[_hs_abw(h.get(k)) for k in vkeys]] for d, h in parsed]
         out.append(S("health_status", "Health Status", len(cur.get("ausserhalb") or []), None, None, M,
                      "mdi:shield-heart-outline", {
                          "tag": rows[0]["day"], "werte": cur.get("werte"), "ausserhalb": cur.get("ausserhalb"),
-                         "spalten": keys, "tage": hist,
+                         "spalten": keys, "tage": hist, "verlauf_spalten": vkeys, "verlauf": verlauf,
                          "hinweis": "Zustand = Anzahl Werte außerhalb des Basisbereichs (0 = alles normal). "
-                                    "tage: 0 im Bereich, 1 darüber, -1 darunter, leer = nicht gemessen.",
+                                    "tage: 0 im Bereich, 1 darüber, -1 darunter, leer = nicht gemessen. "
+                                    "verlauf (400 Tage): Abstand zum Basisbereich in Bandbreiten, "
+                                    "positiv = darüber, negativ = darunter, 0 = im Bereich.",
                      }))
     # Herz und Stress: Tageswerte für Monat bis Jahr (Attribut 'verlauf' wird nicht aufgezeichnet)
     start = (date.fromisoformat(today) - timedelta(days=400)).isoformat()
@@ -468,6 +492,13 @@ def _extra_sensors(c, today: str) -> list:
     # Tagesmarker der letzten 90 Tage für Verlaufsgrafiken
     start = (date.fromisoformat(today) - timedelta(days=89)).isoformat()
     m = qx.intraday_map(c, start, today)
+    # Stundenwerte der letzten 7 Tage zum Durchschalten (Attribut 'verlauf', nicht aufgezeichnet)
+    if m:
+        von = (date.fromisoformat(today) - timedelta(days=6)).isoformat()
+        woche = [[d, (m[d] or {}).get("stunden")] for d in sorted(m) if d >= von and (m[d] or {}).get("stunden")]
+        for sx in out:
+            if sx["key"] == "tagesverlauf_heute":
+                sx.setdefault("attributes", {})["verlauf"] = woche
     if m:
         cols = ["hf_min_wach", "hf_avg_wach", "stress_wach", "stress_hoch_min", "abend_hf", "abend_stress",
                 "schlaf_hf_min"]

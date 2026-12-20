@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.1
+- **Health Status als Verlauf**: `sensor.garmin_coach_health_status` hat neu das Attribut `verlauf` (400 Tage) mit
+  `verlauf_spalten`: je Wert der Abstand zum Basisbereich in Bandbreiten (positiv = darüber, negativ = darunter,
+  0 = im Bereich, mindestens ±0,1 bei einer Abweichung). Das Attribut `tage` (28 Tage, −1/0/1) bleibt unverändert.
+- **Stundenwerte der letzten 7 Tage**: `sensor.garmin_coach_tagesverlauf_heute` hat neu das Attribut `verlauf`
+  (`[[tag, stunden], …]`) zum Durchschalten im Herz-&-Stress-Tab.
+- Beide `verlauf`-Attribute zeichnet der Recorder nicht auf (wie bisher bei `herz_stress`). Rein additiv.
+
 ## 0.17.0
 - **Coach-Briefing zentral**: Persönlichkeit, roter Faden, Trainingsphilosophie, Bewertungsskala und
   Grundsätze liegen als ein versionierter Text in der neuen Tabelle `coach_briefing` statt fünfmal kopiert in
